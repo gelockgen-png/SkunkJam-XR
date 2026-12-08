@@ -235,6 +235,15 @@ namespace CardboardXR.Hands
                 m_Panel.position = m_Center + (m_Panel.position - m_Center) * ratio;
                 if (m_Above != null) m_Above.position = m_Center + (aboveWorld - m_Center) * ratio;
             }
+            if(m_Mode==HudMode.Locked)
+            {
+                var correction=m_Fusion.transform.rotation*Quaternion.Inverse(Quaternion.Euler(0,m_PanelYaw,0));
+                var p=m_Panel.position;var r=m_Panel.rotation;
+                var a=m_Above!=null?m_Above.position:Vector3.zero;
+                var ar=m_Above!=null?m_Above.rotation:Quaternion.identity;
+                m_Panel.SetPositionAndRotation(m_Center+correction*(p-m_Center),correction*r);
+                if(m_Above!=null)m_Above.SetPositionAndRotation(m_Center+correction*(a-m_Center),correction*ar);
+            }
         }
 
         // How far below the line of sight the panel goes, in degrees, for a panel and the one above it
