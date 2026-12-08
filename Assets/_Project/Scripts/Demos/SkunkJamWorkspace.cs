@@ -23,7 +23,8 @@ namespace CardboardXR.Demos
         {
             public int slot, fileIndex=-1, sizeIndex=0;
             public Transform root, picture;
-            public Material material;
+            public Material material, frameMaterial;
+            public bool controlsVisible=true;
             public RenderTexture texture;
             public VideoPlayer player;
             public TMP_Text title;
@@ -39,6 +40,12 @@ namespace CardboardXR.Demos
         readonly List<Window> windows=new();
         CoreServices core;
         ARAnchorManager anchorManager;
+        Transform roomRoot;
+        public Transform GetRoomRoot()
+        {
+            if(roomRoot==null){roomRoot=new GameObject("Persistent room map").transform;roomRoot.SetParent(transform,false);}
+            return roomRoot;
+        }
         Window selected, keyboardOwner;
         RectTransform keyboard;
         TMP_Text keyboardText;
@@ -53,6 +60,7 @@ namespace CardboardXR.Demos
         public void ToggleSelected(){if(selected!=null)Toggle(selected);}
         public void NextSelectedFile(){if(selected!=null)NextFile(selected);}
         public void KeyboardSelected(){if(selected!=null)ShowKeyboard(selected);}
+        public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
         public void FocusSelected(){if(selected==null)return;selected.sizeIndex=3;SetSize(selected);Place(selected,true);}
         public void ToggleCinema(){if(core==null||!core.State.SixDof)return;core.Passthrough.Toggle();if(!core.Passthrough.IsOn&&selected!=null)FocusSelected();}
@@ -104,7 +112,7 @@ namespace CardboardXR.Demos
             p.errorReceived+=(_,error)=>{w.status="Cannot play source";w.wantedPlay=false;Debug.LogWarning("[Workspace] "+error);};
             p.loopPointReached+=_=>{w.wantedPlay=false;w.status="Ended";};
             // Frame material lifetime follows the individual display.
-            w.root.gameObject.AddComponent<SkunkJamDisplayResources>().Frame=frameMat;
+            w.frameMaterial=frameMat;
             BuildControls(w);
             windows.Add(w);selected=w;SetSize(w);Place(w);ApplyAudio();
             NextFile(w);
@@ -205,7 +213,7 @@ namespace CardboardXR.Demos
         public void RecallAll()
         {
             if(core==null||!core.Fusion.IsArTracking)return;
-            foreach(var w in windows)Place(w);
+            foreach(var w in windows){w.controlsVisible=true;Place(w);w.root.GetChild(2).gameObject.SetActive(w.visible);}
         }
         public void CloseAll()
         {
@@ -219,7 +227,7 @@ namespace CardboardXR.Demos
             RemoveAnchor(w);
             w.player.Stop();w.player.targetTexture=null;
             Destroy(w.root.gameObject);
-            w.texture.Release();Destroy(w.texture);Destroy(w.material);
+            w.texture.Release();Destroy(w.texture);Destroy(w.material);if(w.frameMaterial!=null)Destroy(w.frameMaterial);
             if(selected==w)selected=windows.Count==0?null:windows[0];
             ApplyAudio();
         }
@@ -306,6 +314,12 @@ namespace CardboardXR.Demos
         {
             // A new AR session has a different origin; never silently reuse the old anchor.
             foreach(var w in windows){RemoveAnchor(w);Suspend(w,true);}
+            if(roomRoot!=null)
+            {
+                roomRoot.gameObject.SetActive(false);
+                for(int i=roomRoot.childCount-1;i>=0;i--)Destroy(roomRoot.GetChild(i).gameObject);
+                SkunkJamStudioDemo.InvalidateRoomPreview();
+            }
             HideKeyboard();
         }
         void Suspend(Window w,bool suspend)
@@ -321,6 +335,7 @@ namespace CardboardXR.Demos
             bool tracking=core.Fusion.IsArTracking;
             bool scanning=SkunkJamRuntime.Instance!=null&&SkunkJamRuntime.Instance.NativeScanActive;
             bool visible=tracking&&!scanning;
+            if(roomRoot!=null&&roomRoot.gameObject.activeSelf!=visible)roomRoot.gameObject.SetActive(visible);
             foreach(var w in windows)
             {
                 bool anchored=w.nativeAnchor!=null&&w.nativeAnchor.trackingState==TrackingState.Tracking;
@@ -331,7 +346,7 @@ namespace CardboardXR.Demos
                     w.visible=show;Suspend(w,!show);
                     w.root.GetChild(0).GetComponent<MeshRenderer>().enabled=show;
                     w.picture.GetComponent<MeshRenderer>().enabled=show;
-                    w.root.GetChild(2).gameObject.SetActive(show);
+                    w.root.GetChild(2).gameObject.SetActive(show&&w.controlsVisible);
                 }
                 if(!show)continue;
                 if(w.placement==Placement.Stay)
@@ -358,10 +373,5 @@ namespace CardboardXR.Demos
             }
         }
         void OnDestroy(){if(core!=null)core.Fusion.ModeChanging-=OnModeChanging;CloseAll();if(Instance==this)Instance=null;}
-    }
-    public sealed class SkunkJamDisplayResources : MonoBehaviour
-    {
-        public Material Frame;
-        void OnDestroy(){if(Frame!=null)Destroy(Frame);}
     }
 }
