@@ -50,7 +50,7 @@ namespace CardboardXR.Hands
         float m_PinchSince = -1f;
         float m_LastTouch = -100f;
         bool m_TouchLatched;
-        UnityEngine.UI.Button m_TouchCandidate;
+        UnityEngine.UI.Button m_TouchCandidate, m_TouchApproach;
         float m_TouchSince;
         int m_TouchResult=-1;
         int m_TouchSamples;
@@ -126,7 +126,7 @@ namespace CardboardXR.Hands
                 EndPinch();
                 m_Aims.Clear();
                 m_FilterReady = false;
-                m_TouchCandidate = null;
+                m_TouchCandidate = null;m_TouchApproach=null;
                 m_TouchLatched = false;
                 m_PinchSince = -1f;
                 m_Armed=false;m_PressedControl=null;m_Hover=null;m_LastAimResult=-1;if(m_UiRay!=null)m_UiRay.enabled=false;
@@ -138,7 +138,7 @@ namespace CardboardXR.Hands
                 UpdateTouch(now);
                 UpdatePinch(now);
             }
-            else { m_TouchCandidate = null; m_PinchSince = -1f; m_PressedControl=null;m_Armed=false;m_Hover=null;if(m_UiRay!=null)m_UiRay.enabled=false; }
+            else { m_TouchCandidate = null;m_TouchApproach=null; m_PinchSince = -1f; m_PressedControl=null;m_Armed=false;m_Hover=null;if(m_UiRay!=null)m_UiRay.enabled=false; }
         }
 
         void UpdateHover(float now)
@@ -195,9 +195,12 @@ namespace CardboardXR.Hands
             var dir = (j[8] - j[6]).normalized;
             if (dir.sqrMagnitude < 0.5f) return;
             var ray = new Ray(j[8] - dir * 0.015f, dir);
-            var button = FindButton(ray, 0.030f);
-            if (button == null)
-            { if(FindButton(ray,.060f)==null)m_TouchLatched = false; m_TouchCandidate = null; m_TouchSamples=0; return; }
+            var button=FindButton(ray,.085f,out float distance);
+            if(button==null||distance>.045f)
+            {
+                m_TouchLatched=false;m_TouchApproach=button;m_TouchCandidate=null;m_TouchSamples=0;return;
+            }
+            if(distance>.026f||m_TouchApproach!=button||m_TouchLatched)return;
             if (button != m_TouchCandidate)
             { m_TouchCandidate = button; m_TouchSince = now; m_TouchSamples=1; m_TouchResult=m_Tracker.ResultCount; return; }
             if(m_TouchResult!=m_Tracker.ResultCount){m_TouchSamples++;m_TouchResult=m_Tracker.ResultCount;}
@@ -215,7 +218,7 @@ namespace CardboardXR.Hands
             finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
         }
 
-        static UnityEngine.UI.Button FindButton(Ray ray, float maxDistance)
+        static UnityEngine.UI.Button FindButton(Ray ray, float maxDistance,out float hitDistance)
         {
             UnityEngine.UI.Button best = null;
             foreach (var canvas in GazeCanvas.Active)
@@ -225,7 +228,7 @@ namespace CardboardXR.Hands
                 if (button == null || !button.IsInteractable() || !button.isActiveAndEnabled) continue;
                 best = button; maxDistance = distance;
             }
-            return best;
+            hitDistance=maxDistance;return best;
         }
 
         void UpdatePinch(float now)
@@ -262,6 +265,7 @@ namespace CardboardXR.Hands
             {
                 m_PressedControl=m_Hover;m_ControlDown=now;return;
             }
+            if(SettingsSummoner.TryConsumeHandPinch(m_Tracker.PinchPoint)){m_BlockUntil=now+.55f;return;}
             // No head-gaze fallback. Missed hand aim cannot activate a nearby menu.
             var previous=m_Gaze.RayOverride;
             try
