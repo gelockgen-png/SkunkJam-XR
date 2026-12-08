@@ -51,6 +51,7 @@ namespace ProjectBootstrap
             EnsurePaint();
             EnsureRush();
             EnsurePortal();
+            SkunkJamSceneBuilder.EnsureScenes();
             AssetDatabase.SaveAssets();
             return catalog;
         }
@@ -93,6 +94,14 @@ namespace ProjectBootstrap
                 {
                     SixDof = Need.On, Passthrough = Need.On, Hands = Need.On,
                 });
+            EnsureEntry(catalog, "sj_arena", "SJ Arena", "Seated preview of the original warehouse environment.", SkunkJamSceneBuilder.ArenaScene,
+                new DemoRequirements { SixDof=Need.On, Passthrough=Need.Off, Hands=Need.On });
+            EnsureEntry(catalog, "sj_room", "SJ Room", "Capture and save detected surfaces as an approximate visual layout.", SkunkJamSceneBuilder.RoomScene,
+                new DemoRequirements { SixDof=Need.On, Passthrough=Need.On, Hands=Need.On });
+            EnsureEntry(catalog, "sj_cinema", "SJ Cinema", "Local and direct URL video on a floating 16:9 screen.", SkunkJamSceneBuilder.CinemaScene,
+                new DemoRequirements { SixDof=Need.On, Passthrough=Need.On, Hands=Need.On });
+            EnsureEntry(catalog, "sj_system", "SJ System", "Quality profiles, FPS, thermal status and hand depth.", SkunkJamSceneBuilder.SettingsScene,
+                new DemoRequirements { SixDof=Need.On, Passthrough=Need.On, Hands=Need.On });
             return catalog;
         }
 
@@ -109,6 +118,12 @@ namespace ProjectBootstrap
             entry.FindPropertyRelative("Title").stringValue = title;
             entry.FindPropertyRelative("Description").stringValue = description;
             entry.FindPropertyRelative("ScenePath").stringValue = scenePath;
+            if (id.StartsWith("sj_"))
+            {
+                entry.FindPropertyRelative("Tagline").stringValue = description;
+                entry.FindPropertyRelative("Icon").stringValue = id == "sj_arena" ? "view_in_ar" : id == "sj_room" ? "radar" : id == "sj_cinema" ? "movie" : "settings";
+                entry.FindPropertyRelative("Tint").colorValue = new Color(.22f,.39f,.55f);
+            }
             var needs = entry.FindPropertyRelative("Requirements");
             needs.FindPropertyRelative("SixDof").enumValueIndex = (int)requirements.SixDof;
             needs.FindPropertyRelative("Passthrough").enumValueIndex = (int)requirements.Passthrough;
