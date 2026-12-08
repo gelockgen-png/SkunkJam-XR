@@ -19,7 +19,6 @@ namespace ProjectBootstrap
         public const string RoomScene=Root+"/Room.unity";
         public const string CinemaScene=Root+"/Cinema.unity";
         public const string SettingsScene=Root+"/Settings.unity";
-        static readonly Dictionary<string,GameObject> unused=new();
         static readonly Dictionary<string,Mesh> meshes=new();
         static readonly Dictionary<string,Material[]> groups=new();
         static readonly Dictionary<string,Material> mats=new();
@@ -42,8 +41,8 @@ namespace ProjectBootstrap
             var demo=new GameObject("SkunkJam "+mode).AddComponent<SkunkJamStudioDemo>();demo.Mode=mode;
             var shader=Shader.Find("Universal Render Pipeline/Unlit");
             if(shader==null)throw new Exception("Missing URP Unlit shader");
-            demo.LineMaterial=StereoBuilder.CreateMaterial("SJ Map Lines",shader,new Color(.59f,.8f,1),null,1,Root+"/Generated");
-            demo.CinemaMaterial=StereoBuilder.CreateMaterial("SJ Cinema",shader,Color.white,null,1,Root+"/Generated");
+            demo.LineMaterial=StereoBuilder.CreateMaterial("SJ Map Lines "+mode,shader,new Color(.59f,.8f,1),null,1,Root+"/Generated");
+            demo.CinemaMaterial=StereoBuilder.CreateMaterial("SJ Cinema "+mode,shader,Color.white,null,1,Root+"/Generated");
             if(mode==SkunkJamStudioDemo.StudioMode.Arena)
             {
                 var env=new GameObject("Original Arena Kit V2 / compact exhibit");
