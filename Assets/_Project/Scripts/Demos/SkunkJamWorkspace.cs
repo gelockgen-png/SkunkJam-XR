@@ -29,6 +29,8 @@ namespace CardboardXR.Demos
             public float aspect=16f/9f;
             public Transform root, picture;
             public Material material, frameMaterial;
+            public SkunkJamMirrorReceiver mirror;
+            public Texture lastMirrorFrame;
             public bool controlsVisible=true, focused;
             public RenderTexture texture;
             public VideoPlayer player;
@@ -55,7 +57,8 @@ namespace CardboardXR.Demos
         RectTransform keyboard;
         TMP_Text keyboardText;
         string entry="";
-        bool shift;
+        bool shift,mirrorEntry;
+        Coroutine rtcPump;
         float nextStatus;
         static readonly Color Panel=new(.09f,.105f,.14f,.97f);
         static readonly Color Accent=new(.65f,.83f,1f);
@@ -65,6 +68,7 @@ namespace CardboardXR.Demos
         public void ToggleSelected(){if(selected!=null)Toggle(selected);}
         public void NextSelectedFile(){if(selected!=null)NextFile(selected);}
         public void KeyboardSelected(){if(selected!=null)ShowKeyboard(selected);}
+        public void MirrorSelected(){if(selected==null&&!OpenWindow())return;if(selected!=null)ShowKeyboard(selected,true);}
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
         public void CurveSelected(){if(selected!=null){selected.curveIndex=(selected.curveIndex+1)%4;SetSize(selected);}}
@@ -137,7 +141,7 @@ namespace CardboardXR.Demos
             w.title=M3.Text("Title",bar,"DISPLAY "+(w.slot+1),M3Theme.Type.TitleMedium,new Vector2(0,48),new Vector2(520,35),Accent);
             M3.Button("Play",bar,"Play",M3Button.Variant.Tonal,new Vector2(-220,0),()=>Toggle(w),width:100);
             M3.Button("File",bar,"File",M3Button.Variant.Tonal,new Vector2(-110,0),()=>NextFile(w),width:100);
-            M3.Button("URL",bar,"URL",M3Button.Variant.Tonal,Vector2.zero,()=>ShowKeyboard(w),width:100);
+            M3.Button("URL",bar,"Mirror",M3Button.Variant.Tonal,Vector2.zero,()=>ShowKeyboard(w,true),width:100);
             w.mode=M3.Button("Mode",bar,"Stay",M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
@@ -267,6 +271,7 @@ namespace CardboardXR.Demos
             if(!windows.Remove(w))return;
             if(keyboardOwner==w)HideKeyboard();
             RemoveAnchor(w);
+            if(w.mirror!=null){w.mirror.Disconnect();Destroy(w.mirror);w.mirror=null;}
             w.player.Stop();w.player.targetTexture=null;
             Destroy(w.root.gameObject);
             w.texture.Release();Destroy(w.texture);Destroy(w.material);if(w.frameMaterial!=null)Destroy(w.frameMaterial);if(w.videoMesh!=null)Destroy(w.videoMesh);if(w.rimMesh!=null)Destroy(w.rimMesh);
@@ -279,12 +284,14 @@ namespace CardboardXR.Demos
             {
                 bool audible=selected==w;
                 w.audio.Text=audible?"Sound on":"Sound off";
+                if(w.mirror!=null)w.mirror.Muted=!audible||w.suspended;
                 if(w.player.isPrepared)
                     for(ushort i=0;i<w.player.audioTrackCount;i++)w.player.SetDirectAudioMute(i,!audible);
             }
         }
         void Toggle(Window w)
         {
+            if(w.mirror!=null){w.mirror.Muted=!w.mirror.Muted;return;}
             if(!w.player.isPrepared){if(string.IsNullOrEmpty(w.player.url))NextFile(w);else w.wantedPlay=!w.wantedPlay;return;}
             w.wantedPlay=!w.player.isPlaying;
             if(w.wantedPlay&&!w.suspended)w.player.Play();else w.player.Pause();
@@ -296,6 +303,8 @@ namespace CardboardXR.Demos
         }
         void Play(Window w,string url,string label)
         {
+            if(w.mirror!=null){w.mirror.Disconnect();Destroy(w.mirror);w.mirror=null;}
+            w.aspect=16f/9f;w.material.mainTexture=w.texture;SetSize(w);
             w.player.Stop();w.name=label;w.status="Loading";w.wantedPlay=true;
             w.player.isLooping=label.StartsWith("SkunkJamCinema",StringComparison.OrdinalIgnoreCase);
             w.player.url=url;w.player.Prepare();
@@ -317,25 +326,25 @@ namespace CardboardXR.Demos
             }catch(Exception e){w.status="File access failed";Debug.LogWarning(e.Message);}
         }
         static bool IsVideoPath(string path)=>path.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase)||path.EndsWith(".mov",StringComparison.OrdinalIgnoreCase)||path.EndsWith(".m4v",StringComparison.OrdinalIgnoreCase);
-        void ShowKeyboard(Window w)
+        void ShowKeyboard(Window w,bool mirror=false)
         {
             HideKeyboard();
-            keyboardOwner=w;entry="";shift=false;
+            keyboardOwner=w;entry="";shift=false;mirrorEntry=mirror;
             keyboard=M3.Canvas("Spatial URL keyboard",null,new Vector2(660,410),.7f,Panel,22);
             SceneManager.MoveGameObjectToScene(keyboard.gameObject,gameObject.scene);
             keyboard.SetParent(transform,false);
             keyboard.gameObject.AddComponent<GazeCanvas>();
-            keyboardText=M3.Text("URL",keyboard,"Enter direct HTTPS media URL",M3Theme.Type.BodyMedium,new Vector2(0,170),new Vector2(620,45),Accent);
+            keyboardText=M3.Text("URL",keyboard,mirror?"Laptop IP / pairing code":"Enter direct HTTPS media URL",M3Theme.Type.BodyMedium,new Vector2(0,170),new Vector2(620,45),Accent);
             string[] rows={"1234567890","qwertyuiop","asdfghjkl-","zxcvbnm._/"};
             for(int r=0;r<rows.Length;r++)for(int c=0;c<rows[r].Length;c++)
             {
                 string key=rows[r][c].ToString();
                 M3.Button("Key "+key,keyboard,key,M3Button.Variant.Tonal,new Vector2(-270+c*60,110-r*60),()=>Append(shift?key.ToUpperInvariant():key),width:56);
             }
-            M3.Button("Prefix",keyboard,"https://",M3Button.Variant.Outlined,new Vector2(-255,-145),()=>Append("https://"),width:140);
+            M3.Button("Prefix",keyboard,mirror?"Paste":"https://",M3Button.Variant.Outlined,new Vector2(-255,-145),()=>Append(mirror?GUIUtility.systemCopyBuffer:"https://"),width:140);
             M3.Button("Shift",keyboard,"Shift",M3Button.Variant.Outlined,new Vector2(-120,-145),()=>shift=!shift,width:115);
             M3.Button("Delete",keyboard,"Delete",M3Button.Variant.Outlined,new Vector2(0,-145),()=>{if(entry.Length>0)entry=entry.Substring(0,entry.Length-1);UpdateKeyboard();},width:115);
-            M3.Button("Play URL",keyboard,"Play URL",M3Button.Variant.Filled,new Vector2(130,-145),SubmitUrl,width:140);
+            M3.Button("Play URL",keyboard,mirror?"Connect":"Play URL",M3Button.Variant.Filled,new Vector2(130,-145),SubmitUrl,width:140);
             M3.Button("Hide",keyboard,"Hide",M3Button.Variant.Text,new Vector2(265,-145),HideKeyboard,width:105);
             var rot=core.Head.rotation;
             float zoom=Mathf.Max(1f,core.Rig.ViewMagnification);
@@ -343,10 +352,18 @@ namespace CardboardXR.Demos
             keyboard.SetPositionAndRotation(core.Head.position+rot*new Vector3(0,-.055f,.7f),rot);
         }
         void Append(string text){if(entry.Length+text.Length<=2048)entry+=text;UpdateKeyboard();}
-        void UpdateKeyboard(){if(keyboardText!=null)keyboardText.text=entry.Length==0?"Enter direct HTTPS media URL":entry.Length>75?"…"+entry.Substring(entry.Length-74):entry;}
+        void UpdateKeyboard(){if(keyboardText!=null)keyboardText.text=entry.Length==0?(mirrorEntry?"Laptop IP / pairing code":"Enter direct HTTPS media URL"):entry.Length>75?"…"+entry.Substring(entry.Length-74):entry;}
         void SubmitUrl()
         {
             if(keyboardOwner==null)return;
+            if(mirrorEntry)
+            {
+                if(!SkunkJamMirrorReceiver.Parse(entry,out var address,out var code)){keyboardText.text="Example: 192.168.1.25/123456";return;}
+                var w=keyboardOwner;HideKeyboard();w.player.Stop();
+                if(rtcPump==null)rtcPump=StartCoroutine(Unity.WebRTC.WebRTC.Update());
+                if(w.mirror==null)w.mirror=w.root.gameObject.AddComponent<SkunkJamMirrorReceiver>();
+                w.name="Laptop mirror";w.lastMirrorFrame=null;w.mirror.Connect(address,code);selected=w;ApplyAudio();return;
+            }
             if(Uri.TryCreate(entry,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&IsVideoPath(uri.AbsolutePath))
             {var w=keyboardOwner;HideKeyboard();Play(w,uri.AbsoluteUri,uri.Host);}
             else if(keyboardText!=null)keyboardText.text="Enter a direct HTTPS MP4/MOV link (not a webpage).";
@@ -371,6 +388,7 @@ namespace CardboardXR.Demos
         {
             if(w.suspended==suspend)return;
             w.suspended=suspend;
+            if(w.mirror!=null){w.mirror.Muted=suspend||selected!=w;return;}
             if(suspend)w.player.Pause();
             else if(w.wantedPlay&&w.player.isPrepared)w.player.Play();
         }
@@ -383,6 +401,16 @@ namespace CardboardXR.Demos
             if(roomRoot!=null&&roomRoot.gameObject.activeSelf!=visible)roomRoot.gameObject.SetActive(visible);
             foreach(var w in windows)
             {
+                if(w.mirror!=null)
+                {
+                    var frame=w.mirror.Frame;
+                    if(frame!=null)
+                    {
+                        if(w.lastMirrorFrame!=frame){w.lastMirrorFrame=frame;w.material.mainTexture=frame;}
+                        float aspect=(float)frame.width/Mathf.Max(1,frame.height);
+                        if(Mathf.Abs(aspect-w.aspect)>.02f){w.aspect=aspect;SetSize(w);}
+                    }
+                }
                 bool anchored=w.nativeAnchor!=null&&w.nativeAnchor.trackingState==TrackingState.Tracking;
                 bool show=visible&&(anchored||w.anchorValid||w.anchorPending||w.placement!=Placement.Stay);
                 // Disable the actual graphics instead of the whole root, preserving player state.
@@ -415,7 +443,7 @@ namespace CardboardXR.Demos
             nextStatus=Time.unscaledTime+.5f;
             foreach(var w in windows)
             {
-                string state=w.player.isPlaying?"Playing":w.player.isPrepared?"Paused":w.status;
+                string state=w.mirror!=null?w.mirror.Status+(w.mirror.HasAudio?" / audio":" / no audio track"):w.player.isPlaying?"Playing":w.player.isPrepared?"Paused":w.status;
                 if(w.player.isPrepared){int t=(int)Math.Max(0,w.player.time);state+="  "+(t/60).ToString("00")+":"+(t%60).ToString("00");}
                 string label=w.name.Length>30?w.name.Substring(0,29)+"…":w.name;
                 w.title.text="DISPLAY "+(w.slot+1)+"  /  "+label+"  •  "+state;
