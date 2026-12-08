@@ -57,6 +57,7 @@ namespace CardboardXR.Demos
         public override void OnDemoEnter(CoreServices services)
         {
             core=services;
+            if(core.Settings!=null)core.Settings.Recalled+=RecallPanel;
             switch(Mode)
             {
                 case StudioMode.Arena:
@@ -86,15 +87,16 @@ namespace CardboardXR.Demos
                     Add("System",1,2,()=>{int i=core.Demos.Catalog.IndexOf("sj_system");if(i>=0)core.Demos.Enter(i);});
                     break;
                 default:
-                    MakePanel("SKUNKJAM / SYSTEM","Adjust quality and experimental hand depth.");
+                    MakePanel("SKUNKJAM / SYSTEM","Camera recovery and display controls.");
                     Add("Quality mode",0,0,()=>SkunkJamRuntime.Instance.CycleProfile());
-                    Add("Hand depth",1,0,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
+                    Add("Fill / scale",1,0,core.Passthrough.CyclePresentation);
                     Add("Recenter",0,1,core.Fusion.Recenter);Add("Passthrough",1,1,core.Passthrough.Toggle);
-                    Add("1x / 0.5x",0,2,core.Passthrough.CycleLens);
+                    Add("Test optical lens",0,2,core.Passthrough.CycleLens);
+                    Add("Recall displays",1,2,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     break;
             }
             Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
-            Add("Move panel",1,4,PlacePanel);
+            Add("Recall panel",1,4,PlacePanel);
             PlacePanel();
         }
         void MakePanel(string title,string subtitle)
@@ -114,13 +116,23 @@ namespace CardboardXR.Demos
             var direction=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);
             return direction.sqrMagnitude<0.001f?Quaternion.identity:Quaternion.LookRotation(direction.normalized,Vector3.up);
         }
+        void RecallPanel(){if(panel!=null)PlacePanel();}
+        float panelZoom=-1f,offscreenSince=-1f;
+        void FitPanel()
+        {
+            if(panel==null||core==null)return;
+            float zoom=Mathf.Max(1f,core.Rig.ViewMagnification);
+            if(Mathf.Abs(zoom-panelZoom)<.01f)return;
+            panelZoom=zoom;
+            panel.GetComponent<M3Fade>().SetBaseScale(Vector3.one*(M3Theme.DpToMeters(1f,.78f)*.72f/zoom));
+        }
         void PlacePanel()
         {
             if(core==null||panel==null)return;
-            var rot=Heading();
-            // Cinema controls sit below the picture; other apps use a reachable floating panel.
-            var offset=Mode==StudioMode.Cinema?new Vector3(0,-0.25f,0.85f):new Vector3(0,-0.08f,0.78f);
-            panel.SetPositionAndRotation(core.Head.position+rot*offset,rot);
+            FitPanel();
+            var rot=core.Head.rotation;
+            panel.SetPositionAndRotation(core.Head.position+rot*new Vector3(0,.06f,.85f),rot);
+            offscreenSince=-1f;
         }
         void NextArenaView()
         {
@@ -387,6 +399,14 @@ namespace CardboardXR.Demos
         {
             if(core==null)return;
             if(nativeScanning)return;
+            FitPanel();
+            if(panel!=null)
+            {
+                var direction=panel.position-core.Head.position;
+                bool outside=direction.sqrMagnitude<.04f||Vector3.Angle(core.Head.forward,direction)>27f/Mathf.Max(1f,core.Rig.ViewMagnification);
+                if(outside){if(offscreenSince<0)offscreenSince=Time.unscaledTime;if(Time.unscaledTime-offscreenSince>1.25f)PlacePanel();}
+                else offscreenSince=-1f;
+            }
             if(keyboard!=null && keyboard.status!=TouchScreenKeyboard.Status.Visible)
             {
                 if(keyboard.status==TouchScreenKeyboard.Status.Done)
@@ -422,6 +442,7 @@ namespace CardboardXR.Demos
         public override void OnDemoExit(CoreServices services)
         {
             RestoreScan();
+            if(core!=null&&core.Settings!=null)core.Settings.Recalled-=RecallPanel;
             if(player!=null)player.Stop();
             if(videoTexture!=null){videoTexture.Release();Destroy(videoTexture);}
             if(screenMaterial!=null)Destroy(screenMaterial);
