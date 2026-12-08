@@ -53,6 +53,7 @@ namespace CardboardXR.Demos
             CoreServices.Instance?.Passthrough.SetDepthEnabled(Occlusion);
             Apply();
         }
+        public void RefreshProfile(){applied=-1;Apply();}
         public void CycleProfile()
         {
             Profile=(Profile+1)%3;
