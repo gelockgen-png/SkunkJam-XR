@@ -70,7 +70,32 @@ namespace ProjectBootstrap
         public static void BuildIos()
         {
             PlayerSettings.productName = "SkunkJam XR";
-            BuildAndExit(BuildScenes(), XcodeProject, BuildTarget.iOS);
+            PlayerSettings.iOS.targetOSVersionString = "16.0";
+            var scenes=BuildScenes();
+            VerifySkunkJamBuild(scenes);
+            BuildAndExit(scenes, XcodeProject, BuildTarget.iOS);
+        }
+
+        // Fail before exporting a build with missing scenes or native files.
+        static void VerifySkunkJamBuild(string[] scenes)
+        {
+            if(scenes==null || scenes.Length<11 || scenes[0]!=CoreScene)
+                throw new System.InvalidOperationException("SkunkJam build requires Core, Lobby and all demo scenes.");
+            var seen=new System.Collections.Generic.HashSet<string>();
+            foreach(var scene in scenes)
+                if(!seen.Add(scene)||AssetDatabase.LoadAssetAtPath<SceneAsset>(scene)==null)
+                    throw new System.InvalidOperationException("Duplicate or missing scene: "+scene);
+            foreach(var required in new[]{SkunkJamSceneBuilder.ArenaScene,SkunkJamSceneBuilder.RoomScene,SkunkJamSceneBuilder.CinemaScene,SkunkJamSceneBuilder.SettingsScene})
+                if(!seen.Contains(required))throw new System.InvalidOperationException("Missing SkunkJam app: "+required);
+            foreach(var plugin in new[]{"SkunkJamThermal.mm","SkunkJamARCapabilities.mm","SkunkJamRoomPlan.swift"})
+            {
+                var importer=AssetImporter.GetAtPath("Assets/Plugins/iOS/"+plugin) as PluginImporter;
+                if(importer==null||!importer.GetCompatibleWithPlatform(BuildTarget.iOS))
+                    throw new System.InvalidOperationException("iOS plugin not configured: "+plugin);
+            }
+            if(UnityEngine.Object.FindFirstObjectByType<SkunkJamRuntime>()==null)
+                throw new System.InvalidOperationException("Missing runtime in Core.");
+            Debug.Log("[SkunkJam] BUILD GATE PASSED: "+scenes.Length+" scenes, native plugins and Core runtime.");
         }
 
         // A release build unless CARDBOARDXR_DEVELOPMENT=1: a development build is debuggable on
