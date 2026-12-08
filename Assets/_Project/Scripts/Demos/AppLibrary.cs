@@ -29,8 +29,8 @@ namespace CardboardXR.Demos
         const float k_Gap = 8f;
         const float k_Padding = 16f;
         const float k_TaglineHeight = 28f;
-        public const int k_Columns = 3;
-        const string k_Prompt = "Look at an app to see what it is";
+        public const int k_Columns = 4;
+        const string k_Prompt = "Point, touch or tap an app";
         // Picks this soon after the library appears are ignored: it opens where the user is looking,
         // and the pinch that opened it (or a flicker of it) landed on a tile 0.6 s later, reopening the
         // demo just left.
