@@ -69,6 +69,7 @@ namespace ProjectBootstrap
         // Invoke with: -buildTarget iOS -executeMethod ProjectBootstrap.StereoBuilder.BuildIos
         public static void BuildIos()
         {
+            PlayerSettings.productName = "SkunkJam XR";
             BuildAndExit(BuildScenes(), XcodeProject, BuildTarget.iOS);
         }
 
