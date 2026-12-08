@@ -869,11 +869,13 @@ namespace ProjectBootstrap
             var summoner = origin.AddComponent<SettingsSummoner>();
             // Shown by hand, not looked at, so it has no GazeCanvas. At arm's length, sized for there.
             var button = M3.Canvas("Settings Button", null, new Vector2(48f, 48f), 0.4f);
-            M3.IconButton("Gear", button, "settings", M3Button.Variant.Filled, Vector2.zero, null, 48f);
+            button.gameObject.AddComponent<GazeCanvas>();
+            M3.IconButton("Gear", button, "settings", M3Button.Variant.Filled, Vector2.zero, summoner.Open, 48f);
             // Orbiter distance under the panel.
             var close = M3.IconButton("Close", panel, "close", M3Button.Variant.Tonal,
                 new Vector2(0f, -(k_ToolbarHeight / 2f + 8f + M3Theme.k_Target / 2f)), summoner.Close);
             close.Button.navigation = new Navigation { mode = Navigation.Mode.None };
+            M3.Button("Recall",panel,"Recall app",M3Button.Variant.Tonal,new Vector2(145f,-(k_ToolbarHeight/2f+8f+M3Theme.k_Target/2f)),summoner.RecallCurrent,width:124f);
 
             var serialized = new SerializedObject(summoner);
             serialized.FindProperty("m_Fusion").objectReferenceValue = fusion;
