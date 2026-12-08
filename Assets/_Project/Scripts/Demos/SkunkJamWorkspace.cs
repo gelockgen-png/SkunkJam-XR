@@ -35,7 +35,7 @@ namespace CardboardXR.Demos
             public RenderTexture texture;
             public VideoPlayer player;
             public TMP_Text title;
-            public M3Button audio, mode;
+            public M3Button audio, mode, play;
             public Placement placement;
             public Pose anchor;
             public ARAnchor nativeAnchor;
@@ -139,9 +139,9 @@ namespace CardboardXR.Demos
             var bar=M3.Canvas("Display controls",w.root,new Vector2(550,146),1f,Panel,22);
             bar.gameObject.AddComponent<GazeCanvas>();
             w.title=M3.Text("Title",bar,"DISPLAY "+(w.slot+1),M3Theme.Type.TitleMedium,new Vector2(0,48),new Vector2(520,35),Accent);
-            M3.Button("Play",bar,"Play",M3Button.Variant.Tonal,new Vector2(-220,0),()=>Toggle(w),width:100);
+            w.play=M3.Button("Play",bar,"Play",M3Button.Variant.Tonal,new Vector2(-220,0),()=>Toggle(w),width:100);
             M3.Button("File",bar,"File",M3Button.Variant.Tonal,new Vector2(-110,0),()=>NextFile(w),width:100);
-            M3.Button("URL",bar,"Mirror",M3Button.Variant.Tonal,Vector2.zero,()=>ShowKeyboard(w,true),width:100);
+            M3.Button("URL",bar,"Source",M3Button.Variant.Tonal,Vector2.zero,()=>ShowKeyboard(w,true),width:100);
             w.mode=M3.Button("Mode",bar,"Stay",M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
@@ -291,7 +291,7 @@ namespace CardboardXR.Demos
         }
         void Toggle(Window w)
         {
-            if(w.mirror!=null){w.mirror.Muted=!w.mirror.Muted;return;}
+            if(w.mirror!=null){w.mirror.Muted=!w.mirror.Muted;w.play.Text=w.mirror.Muted?"Unmute":"Mute";return;}
             if(!w.player.isPrepared){if(string.IsNullOrEmpty(w.player.url))NextFile(w);else w.wantedPlay=!w.wantedPlay;return;}
             w.wantedPlay=!w.player.isPlaying;
             if(w.wantedPlay&&!w.suspended)w.player.Play();else w.player.Pause();
@@ -304,7 +304,7 @@ namespace CardboardXR.Demos
         void Play(Window w,string url,string label)
         {
             if(w.mirror!=null){w.mirror.Disconnect();Destroy(w.mirror);w.mirror=null;}
-            w.aspect=16f/9f;w.material.mainTexture=w.texture;SetSize(w);
+            w.play.Text="Play";w.aspect=16f/9f;w.material.mainTexture=w.texture;SetSize(w);
             w.player.Stop();w.name=label;w.status="Loading";w.wantedPlay=true;
             w.player.isLooping=label.StartsWith("SkunkJamCinema",StringComparison.OrdinalIgnoreCase);
             w.player.url=url;w.player.Prepare();
@@ -334,7 +334,7 @@ namespace CardboardXR.Demos
             SceneManager.MoveGameObjectToScene(keyboard.gameObject,gameObject.scene);
             keyboard.SetParent(transform,false);
             keyboard.gameObject.AddComponent<GazeCanvas>();
-            keyboardText=M3.Text("URL",keyboard,mirror?"Laptop IP / pairing code":"Enter direct HTTPS media URL",M3Theme.Type.BodyMedium,new Vector2(0,170),new Vector2(620,45),Accent);
+            keyboardText=M3.Text("URL",keyboard,mirror?"Laptop IP/code or HTTPS media URL":"Enter direct HTTPS media URL",M3Theme.Type.BodyMedium,new Vector2(0,170),new Vector2(620,45),Accent);
             string[] rows={"1234567890","qwertyuiop","asdfghjkl-","zxcvbnm._/"};
             for(int r=0;r<rows.Length;r++)for(int c=0;c<rows[r].Length;c++)
             {
@@ -342,7 +342,7 @@ namespace CardboardXR.Demos
                 M3.Button("Key "+key,keyboard,key,M3Button.Variant.Tonal,new Vector2(-270+c*60,110-r*60),()=>Append(shift?key.ToUpperInvariant():key),width:56);
             }
             M3.Button("Prefix",keyboard,mirror?"Paste":"https://",M3Button.Variant.Outlined,new Vector2(-255,-145),()=>Append(mirror?GUIUtility.systemCopyBuffer:"https://"),width:140);
-            M3.Button("Shift",keyboard,"Shift",M3Button.Variant.Outlined,new Vector2(-120,-145),()=>shift=!shift,width:115);
+            M3.Button("Shift",keyboard,mirror?"https://":"Shift",M3Button.Variant.Outlined,new Vector2(-120,-145),()=>{if(mirror)Append("https://");else shift=!shift;},width:115);
             M3.Button("Delete",keyboard,"Delete",M3Button.Variant.Outlined,new Vector2(0,-145),()=>{if(entry.Length>0)entry=entry.Substring(0,entry.Length-1);UpdateKeyboard();},width:115);
             M3.Button("Play URL",keyboard,mirror?"Connect":"Play URL",M3Button.Variant.Filled,new Vector2(130,-145),SubmitUrl,width:140);
             M3.Button("Hide",keyboard,"Hide",M3Button.Variant.Text,new Vector2(265,-145),HideKeyboard,width:105);
@@ -352,21 +352,20 @@ namespace CardboardXR.Demos
             keyboard.SetPositionAndRotation(core.Head.position+rot*new Vector3(0,-.055f,.7f),rot);
         }
         void Append(string text){if(entry.Length+text.Length<=2048)entry+=text;UpdateKeyboard();}
-        void UpdateKeyboard(){if(keyboardText!=null)keyboardText.text=entry.Length==0?(mirrorEntry?"Laptop IP / pairing code":"Enter direct HTTPS media URL"):entry.Length>75?"…"+entry.Substring(entry.Length-74):entry;}
+        void UpdateKeyboard(){if(keyboardText!=null)keyboardText.text=entry.Length==0?(mirrorEntry?"Laptop IP/code or HTTPS media URL":"Enter direct HTTPS media URL"):entry.Length>75?"…"+entry.Substring(entry.Length-74):entry;}
         void SubmitUrl()
         {
             if(keyboardOwner==null)return;
-            if(mirrorEntry)
+            if(mirrorEntry&&SkunkJamMirrorReceiver.Parse(entry,out var address,out var code))
             {
-                if(!SkunkJamMirrorReceiver.Parse(entry,out var address,out var code)){keyboardText.text="Example: 192.168.1.25/123456";return;}
                 var w=keyboardOwner;HideKeyboard();w.player.Stop();
                 if(rtcPump==null)rtcPump=StartCoroutine(Unity.WebRTC.WebRTC.Update());
                 if(w.mirror==null)w.mirror=w.root.gameObject.AddComponent<SkunkJamMirrorReceiver>();
-                w.name="Laptop mirror";w.lastMirrorFrame=null;w.mirror.Connect(address,code);selected=w;ApplyAudio();return;
+                w.name="Laptop mirror";w.play.Text="Mute";w.lastMirrorFrame=null;w.material.mainTexture=w.texture;w.mirror.Connect(address,code);selected=w;ApplyAudio();return;
             }
             if(Uri.TryCreate(entry,UriKind.Absolute,out var uri)&&uri.Scheme=="https"&&IsVideoPath(uri.AbsolutePath))
             {var w=keyboardOwner;HideKeyboard();Play(w,uri.AbsoluteUri,uri.Host);}
-            else if(keyboardText!=null)keyboardText.text="Enter a direct HTTPS MP4/MOV link (not a webpage).";
+            else if(keyboardText!=null)keyboardText.text="Enter laptop IP/code or direct HTTPS MP4/MOV.";
         }
         void HideKeyboard()
         {
@@ -438,7 +437,7 @@ namespace CardboardXR.Demos
                 Suspend(w,false);
             }
             if(!visible&&keyboard!=null)HideKeyboard();
-            if(keyboard!=null&&Vector3.Angle(core.Head.forward,keyboard.position-core.Head.position)>35f/Mathf.Max(1f,core.Rig.ViewMagnification))HideKeyboard();
+            // Keyboard remains where it was opened until explicitly hidden or tracking is lost.
             if(Time.unscaledTime<nextStatus)return;
             nextStatus=Time.unscaledTime+.5f;
             foreach(var w in windows)
