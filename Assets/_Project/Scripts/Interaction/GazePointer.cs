@@ -38,6 +38,9 @@ namespace CardboardXR.Interaction
         bool m_Held;
         bool m_ClickCancelled;
         bool m_TapOnScreenUi;
+        bool m_PhysicalTouch;
+        Ray? m_TouchRay;
+        public System.Func<Vector2,Ray?> TouchRayProvider {get;set;}
         float m_PressTime;
 
         public UnityEvent OnHold => m_OnHold;
@@ -79,7 +82,7 @@ namespace CardboardXR.Interaction
         // reticle onto it.
         public void UpdateGaze()
         {
-            var ray = RayOverride ?? new Ray(transform.position, transform.forward);
+            var ray = RayOverride ?? m_TouchRay ?? new Ray(transform.position, transform.forward);
             var found = Raycast(ray, out var result);
             SetTarget(found ? result.gameObject : null, result);
             TargetDistance = found ? result.distance : m_MaxDistance;
@@ -157,7 +160,12 @@ namespace CardboardXR.Interaction
             {
                 m_TapOnScreenUi = IsOverScreenUi(pointer.position.ReadValue());
                 if (!m_TapOnScreenUi)
+                {
+                    m_TouchRay=TouchRayProvider?.Invoke(pointer.position.ReadValue());
+                    m_PhysicalTouch=m_TouchRay.HasValue;
+                    if(m_PhysicalTouch)UpdateGaze();
                     TriggerDown();
+                }
             }
 
             if (m_Held && !m_ClickCancelled && Time.unscaledTime - m_PressTime >= m_HoldSeconds)
@@ -169,7 +177,10 @@ namespace CardboardXR.Interaction
             }
 
             if (pointer.press.wasReleasedThisFrame && !m_TapOnScreenUi)
-                TriggerUp();
+            {
+                if(m_PhysicalTouch){m_TouchRay=TouchRayProvider?.Invoke(pointer.position.ReadValue());UpdateGaze();}
+                TriggerUp();m_PhysicalTouch=false;m_TouchRay=null;UpdateGaze();
+            }
         }
 
         // The nearest collider or GazeCanvas graphic along the ray, except that a real surface doesn't
