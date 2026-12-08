@@ -250,10 +250,7 @@ namespace ProjectBootstrap
             BuildLighting(origin, fusion, passthrough, arCamera);
             BuildDemos(demosObject, demos, catalog, fusion, rig, passthrough, boundary, origin, settings);
 
-            var runtime = demosObject.AddComponent<SkunkJamRuntime>();
-            var mask = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Shaders/DepthMask.shader");
-            if (mask != null)
-                runtime.HandMask = SaveAsset(new Material(mask) { name = "SkunkJam Hand Occlusion" }, $"{GeneratedFolder}/SkunkJamHandMask.mat");
+            demosObject.AddComponent<SkunkJamRuntime>();
             EditorSceneManager.SaveScene(scene, CoreScene);
             return catalog;
         }
