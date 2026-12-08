@@ -66,6 +66,7 @@ namespace CardboardXR.Stereo
         public string LensStatus=>m_LensStatus;
         public string DepthStatus {get;private set;}="Depth off";
         public bool SupportsMeasuredDepth=>(m_DepthCaps&1)!=0;
+        public bool SupportsPeopleDepth=>(m_DepthCaps&2)!=0;
         public void SetMeasuredDepthStatus(string status)=>DepthStatus=status;
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] static extern int SkunkJamLensKind(IntPtr handle);
