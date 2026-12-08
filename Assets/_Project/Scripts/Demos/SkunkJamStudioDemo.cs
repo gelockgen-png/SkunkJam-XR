@@ -61,7 +61,7 @@ namespace CardboardXR.Demos
         public override void OnDemoEnter(CoreServices services)
         {
             core=services;
-            if(core.Settings!=null)core.Settings.Recalled+=RecallPanel;
+            if(core.Settings!=null){core.Settings.Recalled+=RecallPanel;core.Settings.OpenChanged+=OnDockChanged;}
             switch(Mode)
             {
                 case StudioMode.Arena:
@@ -99,7 +99,7 @@ namespace CardboardXR.Demos
                     Add("Recenter",0,1,core.Fusion.Recenter);Add("Passthrough",1,1,core.Passthrough.Toggle);
                     Add("Test optical lens",0,2,core.Passthrough.CycleLens);
                     Add("Recall displays",1,2,()=>SkunkJamWorkspace.Instance?.RecallAll());
-                    Add("Test LiDAR depth",0,3,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
+                    Add("People depth",0,3,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
                     break;
             }
             Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
@@ -123,6 +123,8 @@ namespace CardboardXR.Demos
             var direction=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);
             return direction.sqrMagnitude<0.001f?Quaternion.identity:Quaternion.LookRotation(direction.normalized,Vector3.up);
         }
+        bool hiddenByDock;
+        void OnDockChanged(bool open){if(panel==null)return;if(open){hiddenByDock=M3Fade.IsShown(panel.gameObject);M3Fade.Hide(panel.gameObject);}else if(hiddenByDock){hiddenByDock=false;M3Fade.Show(panel.gameObject);}}
         void RecallPanel(){if(panel!=null){PlacePanel();M3Fade.Show(panel.gameObject);}}
         float panelZoom=-1f,offscreenSince=-1f;
         void FitPanel()
@@ -406,14 +408,6 @@ namespace CardboardXR.Demos
         {
             if(core==null)return;
             if(nativeScanning)return;
-            FitPanel();
-            if(panel!=null&&M3Fade.IsShown(panel.gameObject))
-            {
-                var direction=panel.position-core.Head.position;
-                bool outside=direction.sqrMagnitude<.04f||Vector3.Angle(core.Head.forward,direction)>27f/Mathf.Max(1f,core.Rig.ViewMagnification);
-                if(outside){if(offscreenSince<0)offscreenSince=Time.unscaledTime;if(Time.unscaledTime-offscreenSince>1.25f)PlacePanel();}
-                else offscreenSince=-1f;
-            }
             if(keyboard!=null && keyboard.status!=TouchScreenKeyboard.Status.Visible)
             {
                 if(keyboard.status==TouchScreenKeyboard.Status.Done)
@@ -449,7 +443,7 @@ namespace CardboardXR.Demos
         public override void OnDemoExit(CoreServices services)
         {
             RestoreScan();
-            if(core!=null&&core.Settings!=null)core.Settings.Recalled-=RecallPanel;
+            if(core!=null&&core.Settings!=null){core.Settings.Recalled-=RecallPanel;core.Settings.OpenChanged-=OnDockChanged;}
             if(player!=null)player.Stop();
             if(videoTexture!=null){videoTexture.Release();Destroy(videoTexture);}
             if(screenMaterial!=null)Destroy(screenMaterial);
