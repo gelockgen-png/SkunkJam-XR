@@ -45,7 +45,9 @@ namespace CardboardXR.Stereo
         [Tooltip("How far in front of the camera the image is shown without a focus. It's one flat image, so everything in it appears at this depth.")]
         [SerializeField] float m_Distance = 2f;
         [Tooltip("Height of the passthrough texture in pixels; its width follows the camera image's shape.")]
-        [SerializeField] int m_TextureHeight = 720;
+        [SerializeField] int m_TextureHeight = 540;
+        [SerializeField] M3Button m_PresentationButton;
+        bool m_StableWindow = true;
 
         ARCameraManager m_CameraManager;
         TrackedPoseDriver m_PoseDriver;
@@ -66,6 +68,18 @@ namespace CardboardXR.Stereo
         float m_ShownDistance;
 
         public bool IsOn => m_On;
+        public bool StableWindow => m_StableWindow;
+        public void CyclePresentation()
+        {
+            m_StableWindow = !m_StableWindow;
+            PlayerPrefs.SetInt("SkunkJam.StableWindow", m_StableWindow ? 1 : 0);
+            UpdatePresentationLabel();
+        }
+        void UpdatePresentationLabel()
+        {
+            if (m_PresentationButton != null)
+                m_PresentationButton.Text = m_StableWindow ? "Stable" : "World";
+        }
 
         // Where the image should be, in meters from the camera, or null for m_Distance. It eases there.
         public float? FocusDistance
@@ -84,6 +98,8 @@ namespace CardboardXR.Stereo
             m_CameraManager = m_ArCamera.GetComponent<ARCameraManager>();
             m_PoseDriver = m_ArCamera.GetComponent<TrackedPoseDriver>();
             m_ShownDistance = m_Distance;
+            m_StableWindow = PlayerPrefs.GetInt("SkunkJam.StableWindow", 1) != 0;
+            UpdatePresentationLabel();
         }
 
         // After the other components' OnEnable, so the mode set here sticks.
@@ -347,7 +363,7 @@ namespace CardboardXR.Stereo
             // In the single phone view the view takes the camera's own pose, the one the image was taken
             // from, so the image sits still on the screen instead of shaking between the fused head
             // pose and each frame's (HeadPoseFusion.FollowPose). In the viewer it stays fused.
-            var follow = m_On && m_Rig != null && m_Rig.IsMono ? m_ArCamera.transform : null;
+            var follow = m_On && m_Rig != null && (m_Rig.IsMono || m_StableWindow) ? m_ArCamera.transform : null;
             if (m_Fusion.FollowPose != follow)
             {
                 m_Fusion.FollowPose = follow;
