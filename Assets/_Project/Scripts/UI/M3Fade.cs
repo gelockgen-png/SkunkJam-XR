@@ -73,6 +73,13 @@ namespace CardboardXR.UI
             Apply();
         }
 
+        public void SetBaseScale(Vector3 scale)
+        {
+            m_BaseScale = scale;
+            if (m_Group != null && isActiveAndEnabled) Apply();
+            else transform.localScale = scale;
+        }
+
         void Apply()
         {
             // Decelerating: quick at first, settling into place.
