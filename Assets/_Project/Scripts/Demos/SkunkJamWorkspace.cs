@@ -28,7 +28,7 @@ namespace CardboardXR.Demos
             public M3Button audio, mode;
             public Placement placement;
             public Pose anchor;
-            public bool anchorValid, wantedPlay, suspended;
+            public bool anchorValid, wantedPlay, suspended, visible=true;
             public string name="No video", status="Choose a file";
         }
         readonly List<Window> windows=new();
@@ -274,7 +274,13 @@ namespace CardboardXR.Demos
             {
                 bool show=visible&&(w.anchorValid||w.placement!=Placement.Stay);
                 // Disable the actual graphics instead of the whole root, preserving player state.
-                if(w.root.gameObject.activeSelf!=show){Suspend(w,!show);w.root.gameObject.SetActive(show);}
+                if(w.visible!=show)
+                {
+                    w.visible=show;Suspend(w,!show);
+                    w.root.GetChild(0).GetComponent<MeshRenderer>().enabled=show;
+                    w.picture.GetComponent<MeshRenderer>().enabled=show;
+                    w.root.GetChild(2).gameObject.SetActive(show);
+                }
                 if(!show)continue;
                 if(w.placement==Placement.Stay)
                 {
