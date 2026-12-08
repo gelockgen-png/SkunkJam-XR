@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Collections;
+using System.Runtime.InteropServices;
+using CardboardXR.Stereo;
 using System.Collections.Generic;
 using CardboardXR.Interaction;
 using CardboardXR.UI;
@@ -35,6 +38,16 @@ namespace CardboardXR.Demos
         readonly List<Surface> surfaces=new();
         [Serializable] class Surface { public Vector3 position,size; public Quaternion rotation; }
         [Serializable] class Layout { public List<Surface> surfaces=new(); }
+        bool nativeScanning;
+        CoreState scanPrevious;
+        [Serializable] class NativeObject { public string category; public float[] dimensions,matrix; }
+        [Serializable] class NativeRoom { public string status,message; public NativeObject[] objects; }
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")] static extern int SkunkJamRoomPlanSupported();
+        [DllImport("__Internal")] static extern void SkunkJamStartRoomPlan(string path);
+#endif
+        string NativePath=>Path.Combine(Application.persistentDataPath,"roomplan-result.json");
+        string NativePending=>Path.Combine(Application.persistentDataPath,"roomplan-pending.json");
         string MapFile=>Path.Combine(Application.persistentDataPath,"skunkjam-room-preview.json");
         string VideoFolder=>Path.Combine(Application.persistentDataPath,"Videos");
         static readonly Color Accent=new(0.59f,0.80f,1f);
@@ -56,7 +69,8 @@ namespace CardboardXR.Demos
                     Add("Save preview",0,1,Save);
                     Add("Load preview",1,1,Load);
                     Add("Clear",0,2,ClearMap);
-                    Add("Estimate box",1,2,EstimateBox);
+                    Add("Native room scan",1,2,StartNativeScan);
+                    Add("Room model",0,3,LoadNativeModel);
                     break;
                 case StudioMode.Cinema:
                     MakePanel("SKUNKJAM / CINEMA","Local MP4 or direct HTTPS video. Remove viewer for URL input.");
@@ -71,6 +85,7 @@ namespace CardboardXR.Demos
                     Add("Quality mode",0,0,()=>SkunkJamRuntime.Instance.CycleProfile());
                     Add("Hand depth",1,0,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
                     Add("Recenter",0,1,core.Fusion.Recenter);Add("Passthrough",1,1,core.Passthrough.Toggle);
+                    Add("1x / 0.5x",0,2,core.Passthrough.CycleLens);
                     break;
             }
             Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
@@ -115,6 +130,76 @@ namespace CardboardXR.Demos
             PlacePanel();
         }
         void ExitArena(){core.Passthrough.Choose(true);core.Demos.ExitToLobby();}
+        void StartNativeScan()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            if(nativeScanning)return;
+            if(SkunkJamRoomPlanSupported()==0){Message("RoomPlan needs LiDAR and iOS 16+.");return;}
+            StartCoroutine(NativeScan());
+#else
+            Message("Native scan is only available on supported iPhones.");
+#endif
+        }
+        IEnumerator NativeScan()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            nativeScanning=true;
+            scanPrevious=core.State;
+            if(File.Exists(NativePending))File.Delete(NativePending);
+            SkunkJamRuntime.Instance.NativeScanActive=true;
+            core.PinchInput.enabled=false;
+            core.Apply(new CoreState(false,false,false));
+            Application.targetFrameRate=15;
+            Message("Remove headset and scan using Apple's room scanner.");
+            yield return new WaitForSecondsRealtime(1.5f);
+            SkunkJamStartRoomPlan(NativePending);
+            while(!File.Exists(NativePending))yield return new WaitForSecondsRealtime(.25f);
+            NativeRoom result=null;
+            try {result=JsonUtility.FromJson<NativeRoom>(File.ReadAllText(NativePending));
+                if(result!=null&&result.status=="ok")File.Copy(NativePending,NativePath,true);
+            } catch(Exception ex){Debug.LogWarning(ex);}
+            yield return new WaitForSecondsRealtime(.7f);
+            RestoreScan();
+            Message(result!=null&&result.status=="ok"?$"Saved {result.objects.Length} classified items. Open Room model.":"Scan cancelled or failed.");
+#else
+            yield break;
+#endif
+        }
+        void RestoreScan()
+        {
+            if(!nativeScanning)return;
+            nativeScanning=false;
+            if(core!=null){core.Apply(scanPrevious);core.PinchInput.enabled=true;}
+            var runtime=SkunkJamRuntime.Instance;
+            if(runtime!=null){runtime.NativeScanActive=false;runtime.RefreshProfile();}
+        }
+        void LoadNativeModel()
+        {
+            try
+            {
+                if(!File.Exists(NativePath)){Message("Complete a native room scan first.");return;}
+                var result=JsonUtility.FromJson<NativeRoom>(File.ReadAllText(NativePath));
+                if(result==null||result.status!="ok"||result.objects==null){Message("Invalid room capture.");return;}
+                ClearMap();
+                // This is a genuine dimensioned RoomPlan model, displayed as a tabletop
+                // miniature. A separate scanning session cannot guarantee real-world alignment.
+                mapRoot.SetPositionAndRotation(core.Head.position+Heading()*new Vector3(0,-.3f,1.4f),Heading());
+                mapRoot.localScale=Vector3.one*.18f;
+                foreach(var item in result.objects)
+                {
+                    if(item.matrix==null||item.matrix.Length!=16||item.dimensions==null||item.dimensions.Length!=3)continue;
+                    var m=item.matrix;
+                    var forward=new Vector3(-m[8],-m[9],m[10]);
+                    var up=new Vector3(m[4],m[5],-m[6]);
+                    if(forward.sqrMagnitude<.1f||up.sqrMagnitude<.1f)continue;
+                    var s=new Surface{position=new Vector3(m[12],m[13],-m[14]),rotation=Quaternion.LookRotation(forward,up),
+                        size=new Vector3(Mathf.Max(.025f,item.dimensions[0]),Mathf.Max(.025f,item.dimensions[1]),Mathf.Max(.025f,item.dimensions[2]))};
+                    surfaces.Add(s);DrawSurface(s);
+                }
+                Message("Classified native scan miniature. Not a registered obstacle map.");
+            }
+            catch(Exception ex){Message("Room model failed: "+ex.Message);}
+        }
         void Capture()
         {
             if(!core.Fusion.IsArTracking){Message("Tracking unavailable. Scan again.");return;}
@@ -123,6 +208,7 @@ namespace CardboardXR.Demos
             var manager=FindFirstObjectByType<ARPlaneManager>();
             if(manager==null){Message("No AR plane manager");return;}
             var anchor=Heading();
+            mapRoot.localScale=Vector3.one;
             mapRoot.SetPositionAndRotation(core.Head.position,anchor);
             foreach(var plane in manager.trackables)
             {
@@ -198,7 +284,7 @@ namespace CardboardXR.Demos
             {
                 if(!File.Exists(MapFile)){Message("No saved preview.");return;}
                 var layout=JsonUtility.FromJson<Layout>(File.ReadAllText(MapFile));
-                ClearMap();mapRoot.SetPositionAndRotation(core.Head.position,Heading());
+                ClearMap();mapRoot.localScale=Vector3.one;mapRoot.SetPositionAndRotation(core.Head.position,Heading());
                 foreach(var s in layout.surfaces){if(surfaces.Count>=64)break;surfaces.Add(s);DrawSurface(s);}
                 Message("Preview placed relative to you. Not room relocalization.");
             }
@@ -263,6 +349,7 @@ namespace CardboardXR.Demos
         void Update()
         {
             if(core==null)return;
+            if(nativeScanning)return;
             if(keyboard!=null && keyboard.status!=TouchScreenKeyboard.Status.Visible)
             {
                 if(keyboard.status==TouchScreenKeyboard.Status.Done)
@@ -278,7 +365,7 @@ namespace CardboardXR.Demos
             {
                 nextStatus=Time.unscaledTime+0.5f;
                 var r=SkunkJamRuntime.Instance;
-                if(r!=null)Message($"{r.ProfileName} • {r.FPS:F0} FPS • {r.ThermalLabel}\nHand depth: {(r.Occlusion?"On":"Off")}");
+                if(r!=null)Message($"{r.ProfileName} • {r.FPS:F0} FPS • {r.ThermalLabel}\n{core.Passthrough.LensStatus}\nDepth: {core.Passthrough.DepthStatus}");
             }
         }
         void LateUpdate()
@@ -292,6 +379,7 @@ namespace CardboardXR.Demos
         }
         public override void OnDemoExit(CoreServices services)
         {
+            RestoreScan();
             if(player!=null)player.Stop();
             if(videoTexture!=null){videoTexture.Release();Destroy(videoTexture);}
             if(screenMaterial!=null)Destroy(screenMaterial);
