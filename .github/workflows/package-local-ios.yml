@@ -1,4 +1,5 @@
 name: Package local iOS export
+run-name: Package ${{ inputs.release_tag }}
 on:
   workflow_dispatch:
     inputs:
@@ -60,10 +61,42 @@ jobs:
           xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee "$RUNNER_TEMP/xcode-build.log"
           APP="$(find "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)"
           test -n "$APP"
+          # Enable Files access for the cinema's Documents/Videos folder.
+          for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            /usr/libexec/PlistBuddy -c "Set :$key true" "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$key bool true" "$APP/Info.plist"
+          done
+          # The V0.0.1 installer rejected the single-slice fat UnityRuntime binary.
+          # Reproduce the thin ARM64 representation used in the working sideload package.
+          RUNTIME="$APP/Frameworks/UnityRuntime.framework/UnityRuntime"
+          if [[ -f "$RUNTIME" ]] && file "$RUNTIME" | grep -qi 'universal binary'; then
+            lipo "$RUNTIME" -thin arm64 -output "$RUNTIME.thin"
+            mv "$RUNTIME.thin" "$RUNTIME"
+            chmod 755 "$RUNTIME"
+          fi
+          codesign --remove-signature "$APP" 2>/dev/null || true
+          while IFS= read -r -d '' FRAMEWORK; do
+            codesign --remove-signature "$FRAMEWORK" 2>/dev/null || true
+          done < <(find "$APP" -type d -name '*.framework' -print0)
+          find "$APP" -type d -name _CodeSignature -prune -exec rm -rf {} +
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$APP" "$RUNNER_TEMP/ipa/Payload/$(basename "$APP")"
           cd "$RUNNER_TEMP/ipa"
-          /usr/bin/zip -qry "$GITHUB_WORKSPACE/SkunkJam-unsigned.ipa" Payload
+          /usr/bin/zip -qry "$RUNNER_TEMP/raw.ipa" Payload
+          # Keep plist entries uncompressed, preserving other ZIP metadata and file modes.
+          python3 - <<'PY'
+          import os, zipfile
+          src=os.path.join(os.environ["RUNNER_TEMP"],"raw.ipa")
+          dst=os.path.join(os.environ["GITHUB_WORKSPACE"],"SkunkJam-unsigned.ipa")
+          with zipfile.ZipFile(src) as a, zipfile.ZipFile(dst,"w") as b:
+              for entry in a.infolist():
+                  data=a.read(entry)
+                  if entry.filename.lower().endswith(".plist"):
+                      entry.compress_type=zipfile.ZIP_STORED
+                  b.writestr(entry,data)
+          with zipfile.ZipFile(dst) as z:
+              assert z.testzip() is None
+              print("IPA bytes:",os.path.getsize(dst))
+          PY
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
