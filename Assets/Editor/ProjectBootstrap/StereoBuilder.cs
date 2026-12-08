@@ -277,6 +277,8 @@ namespace ProjectBootstrap
             BuildDemos(demosObject, demos, catalog, fusion, rig, passthrough, boundary, origin, settings);
 
             demosObject.AddComponent<SkunkJamRuntime>();
+            var workspace=demosObject.AddComponent<SkunkJamWorkspace>();
+            workspace.VideoMaterial=CreateMaterial("SkunkJam Workspace Video",unlit,Color.white,null);
             EditorSceneManager.SaveScene(scene, CoreScene);
             return catalog;
         }
