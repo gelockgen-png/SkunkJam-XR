@@ -29,6 +29,9 @@ namespace CardboardXR.Demos
         VideoPlayer player;
         RenderTexture videoTexture;
         Material screenMaterial;
+        readonly List<Material> roomMaterials=new();
+        float volume=0.65f;
+        string cinemaMessage="Select a video";
         TouchScreenKeyboard keyboard;
         string[] videos=Array.Empty<string>();
         int videoIndex=-1, viewIndex, screenSize=1;
@@ -77,8 +80,8 @@ namespace CardboardXR.Demos
                     CreateCinema(); RefreshVideos();
                     Add("Play / pause",0,0,TogglePlay);Add("Next video",1,0,NextVideo);
                     Add("Screen size",0,1,ResizeScreen);Add("Stay / follow",1,1,()=>{follow=!follow;Message(follow?"Screen follows":"Screen stays");});
-                    Add("Video URL",0,2,EnterURL);Add("YouTube (web)",1,2,OpenYouTube);
-                    Add("Passthrough",0,3,()=>core.Passthrough.Toggle());Add("Reposition",1,3,PlaceScreen);
+                    Add("Video URL",0,2,EnterURL);Add("Volume",1,2,CycleVolume);
+                    Add("−10 seconds",0,3,()=>Seek(-10));Add("+10 seconds",1,3,()=>Seek(10));
                     break;
                 default:
                     MakePanel("SKUNKJAM / SYSTEM","Adjust quality and experimental hand depth.");
@@ -103,7 +106,7 @@ namespace CardboardXR.Demos
         {
             M3.Button(label,panel,label,M3Button.Variant.Tonal,new Vector2(column==0?-104:104,80-row*63),action,width:198);
         }
-        void Message(string value){if(status!=null)status.text=value;}
+        void Message(string value){if(Mode==StudioMode.Cinema)cinemaMessage=value;if(status!=null)status.text=value;}
         Quaternion Heading()
         {
             var direction=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);
@@ -194,11 +197,31 @@ namespace CardboardXR.Demos
                     if(forward.sqrMagnitude<.1f||up.sqrMagnitude<.1f)continue;
                     var s=new Surface{position=new Vector3(m[12],m[13],-m[14]),rotation=Quaternion.LookRotation(forward,up),
                         size=new Vector3(Mathf.Max(.025f,item.dimensions[0]),Mathf.Max(.025f,item.dimensions[1]),Mathf.Max(.025f,item.dimensions[2]))};
-                    surfaces.Add(s);DrawSurface(s);
+                    surfaces.Add(s);DrawNativeObject(s,item.category);
                 }
-                Message("Classified native scan miniature. Not a registered obstacle map.");
+                Message($"{surfaces.Count} classified surfaces and objects. Scale 1:5.6. Preview only.");
             }
             catch(Exception ex){Message("Room model failed: "+ex.Message);}
+        }
+        void DrawNativeObject(Surface s,string category)
+        {
+            var go=GameObject.CreatePrimitive(PrimitiveType.Cube);
+            go.name=string.IsNullOrEmpty(category)?"RoomPlan object":category;
+            go.transform.SetParent(mapRoot,false);
+            go.transform.localPosition=s.position;
+            go.transform.localRotation=s.rotation;
+            go.transform.localScale=s.size;
+            Destroy(go.GetComponent<Collider>());
+            var mat=new Material(CinemaMaterial);
+            string kind=(category??"").ToLowerInvariant();
+            mat.color=kind=="wall"?new Color(.25f,.31f,.4f):kind=="door"?new Color(.63f,.44f,.25f):
+                kind=="window"?new Color(.3f,.67f,.83f):kind.Contains("chair")?new Color(.86f,.55f,.3f):
+                kind.Contains("table")?new Color(.62f,.47f,.32f):new Color(.35f,.68f,.72f);
+            roomMaterials.Add(mat);
+            var renderer=go.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial=mat;renderer.shadowCastingMode=ShadowCastingMode.Off;
+            renderer.receiveShadows=false;
+            DrawSurface(s);
         }
         void Capture()
         {
@@ -271,6 +294,8 @@ namespace CardboardXR.Demos
         {
             if(mapRoot!=null)for(int i=mapRoot.childCount-1;i>=0;i--)Destroy(mapRoot.GetChild(i).gameObject);
             surfaces.Clear();
+            foreach(var material in roomMaterials)if(material!=null)Destroy(material);
+            roomMaterials.Clear();
         }
         void Save()
         {
@@ -303,7 +328,7 @@ namespace CardboardXR.Demos
             player.targetTexture=videoTexture;player.aspectRatio=VideoAspectRatio.FitInside;
             player.audioOutputMode=VideoAudioOutputMode.Direct;
             player.waitForFirstFrame=true;player.skipOnDrop=true;player.isLooping=false;
-            player.prepareCompleted+=p=>{p.Play();playing=true;Message("Playing");};
+            player.prepareCompleted+=p=>{if(p.audioTrackCount>0)p.SetDirectAudioVolume(0,volume);p.Play();playing=true;Message("Playing");};
             player.errorReceived+=(p,e)=>{playing=false;Message("Video error. Check file or URL.");Debug.LogWarning("[Cinema] "+e);};
             ResizeScreen();PlaceScreen();
         }
@@ -345,7 +370,17 @@ namespace CardboardXR.Demos
         void PlayURL(string url){player.Stop();player.url=url;Message("Loading video...");player.Prepare();}
         void TogglePlay(){if(player.isPlaying){player.Pause();playing=false;}else if(player.isPrepared){player.Play();playing=true;}else NextVideo();}
         void EnterURL(){keyboard=TouchScreenKeyboard.Open("",TouchScreenKeyboardType.URL,false,false,false,false,"Direct HTTPS MP4 URL");}
-        void OpenYouTube(){player.Pause();Application.OpenURL("https://www.youtube.com/");}
+        void Seek(double seconds)
+        {
+            if(player==null||!player.isPrepared||!player.canSetTime||player.length<=0)return;
+            player.time=Math.Max(0,Math.Min(player.length-.1,player.time+seconds));
+        }
+        void CycleVolume()
+        {
+            volume=volume>=.99f?0f:Mathf.Min(1f,volume+.25f);
+            if(player!=null&&player.isPrepared&&player.audioTrackCount>0)player.SetDirectAudioVolume(0,volume);
+            Message($"Volume {volume:P0}");
+        }
         void Update()
         {
             if(core==null)return;
@@ -360,6 +395,11 @@ namespace CardboardXR.Demos
                     else Message("Use a direct HTTPS MP4 or MOV link.");
                 }
                 keyboard=null;
+            }
+            if(Mode==StudioMode.Cinema && player!=null && player.isPrepared && Time.unscaledTime>=nextStatus)
+            {
+                nextStatus=Time.unscaledTime+.5f;
+                if(status!=null)status.text=$"{(player.isPlaying?\"Playing\":\"Paused\")}  •  {TimeSpan.FromSeconds(Math.Max(0,player.time)):mm\\:ss}  •  {volume:P0} volume";
             }
             if(Mode==StudioMode.Settings && Time.unscaledTime>=nextStatus)
             {
@@ -383,6 +423,8 @@ namespace CardboardXR.Demos
             if(player!=null)player.Stop();
             if(videoTexture!=null){videoTexture.Release();Destroy(videoTexture);}
             if(screenMaterial!=null)Destroy(screenMaterial);
+            foreach(var material in roomMaterials)if(material!=null)Destroy(material);
+            roomMaterials.Clear();
             core=null;
         }
     }
