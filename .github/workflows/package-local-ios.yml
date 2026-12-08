@@ -20,16 +20,44 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SkunkJam-iOS.zip
-          mkdir export
-          ditto -x -k SkunkJam-iOS.zip export
+          python3 - <<'PY'
+          import pathlib, shutil, zipfile, os, stat
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "skunkjam-export"
+          root.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile("SkunkJam-iOS.zip") as z:
+              print("Archive entries:", len(z.infolist()))
+              print("Xcode project candidates:", [n for n in z.namelist() if "project.pbxproj" in n][:20])
+              for entry in z.infolist():
+                  name = entry.filename.replace("\\", "/")
+                  parts = pathlib.PurePosixPath(name).parts
+                  if not parts or name.startswith("/") or any(p == ".." or ":" in p for p in parts):
+                      raise ValueError("Unsafe ZIP path: " + name)
+                  dest = root.joinpath(*parts)
+                  if name.endswith("/"):
+                      dest.mkdir(parents=True, exist_ok=True)
+                  else:
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(entry) as src, dest.open("wb") as out:
+                          shutil.copyfileobj(src, out)
+                      mode = (entry.external_attr >> 16) & 0o777
+                      if mode and entry.create_system == 3:
+                          dest.chmod(mode)
+          projects = sorted(root.rglob("Unity-iPhone.xcodeproj/project.pbxproj"))
+          if len(projects) != 1:
+              raise SystemExit(f"Expected one Unity Xcode project; found {projects}")
+          project = projects[0].parent
+          print("Found project:", project)
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"XCODE_PROJECT={project}\n")
+          PY
       - name: Build unsigned IPA
         shell: bash
         run: |
           set -euo pipefail
-          PROJECT="$(find "$PWD/export" -type d -name Unity-iPhone.xcodeproj -print -quit)"
-          test -n "$PROJECT"
+          PROJECT="$XCODE_PROJECT"
+          test -f "$PROJECT/project.pbxproj"
           cd "$(dirname "$PROJECT")"
-          xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/xcode-build.log"
+          xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee "$RUNNER_TEMP/xcode-build.log"
           APP="$(find "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)"
           test -n "$APP"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
@@ -40,7 +68,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SkunkJam-iPhone
-          path: SkunkJam-unsigned.ipa
+          path: ${{ github.workspace }}/SkunkJam-unsigned.ipa
           if-no-files-found: error
       - name: Upload build log
         if: always()
