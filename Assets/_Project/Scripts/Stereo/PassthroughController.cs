@@ -49,7 +49,7 @@ namespace CardboardXR.Stereo
         [Tooltip("How far in front of the camera the image is shown without a focus. It's one flat image, so everything in it appears at this depth.")]
         [SerializeField] float m_Distance = 2f;
         [Tooltip("Height of the passthrough texture in pixels; its width follows the camera image's shape.")]
-        [SerializeField] int m_TextureHeight = 540;
+        [SerializeField] int m_TextureHeight = 720;
         [SerializeField] M3Button m_PresentationButton;
         bool m_StableWindow = true;
         AROcclusionManager m_Occlusion;
@@ -58,6 +58,7 @@ namespace CardboardXR.Stereo
         bool m_DepthRequested=true;
         bool m_WantsUltraWide;
         bool m_TryCamera=true;
+        int m_CameraAttempts;
         int m_DepthCaps;
         float m_NextCameraCheck;
         float m_LastCameraFrame=-100f;
@@ -72,10 +73,12 @@ namespace CardboardXR.Stereo
         {
             m_WantsUltraWide=!m_WantsUltraWide;
             m_TryCamera=true;
+            m_CameraAttempts=0;
             m_NextCameraCheck=0;
             m_LensStatus="Switching camera...";
         }
         public void SetDepthEnabled(bool enabled)=>m_DepthRequested=enabled;
+        public void SetTextureHeight(int height)=>m_TextureHeight=Mathf.Clamp(height,360,1080);
         void ConfigureCamera()
         {
 #if UNITY_IOS && !UNITY_EDITOR
@@ -106,6 +109,7 @@ namespace CardboardXR.Stereo
                     m_LensStatus=wanted==2?"0.5x unavailable in this ARKit session":"Wide format unavailable";
                     m_WantsUltraWide=currentKind==2;m_TryCamera=false;return;
                 }
+                if(++m_CameraAttempts>3){m_LensStatus="Camera format not accepted";m_TryCamera=false;return;}
                 m_CameraManager.currentConfiguration=best.Value;
                 m_LensStatus="Waiting for new camera format";
                 // Confirm currentConfiguration on a later update rather than claiming success now.
@@ -122,7 +126,14 @@ namespace CardboardXR.Stereo
             m_DisplayMaterial.SetFloat("_DepthMode",0);
             DepthStatus="Off";
             if(!m_On||!m_DepthRequested||!m_StableWindow||Time.unscaledTime-m_LastCameraFrame>0.2f||m_Occlusion==null)
+            {
+                if(m_Occlusion!=null && (m_DepthCaps&1)==0 && m_Occlusion.enabled)
+                {
+                    m_Occlusion.requestedHumanDepthMode=HumanSegmentationDepthMode.Disabled;
+                    m_Occlusion.requestedHumanStencilMode=HumanSegmentationStencilMode.Disabled;
+                }
                 return;
+            }
             if(m_DepthCaps==0){DepthStatus="Unsupported";return;}
             // Keep hand calibration's environment depth request alive. Human segmentation
             // is requested only when LiDAR scene depth is unavailable.
