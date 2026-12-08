@@ -17,6 +17,7 @@ namespace CardboardXR.Demos
         public float FPS { get; private set; }
         public string ThermalLabel => new[] {"Nominal", "Fair", "Serious", "Critical"}[Mathf.Clamp(thermal,0,3)];
         public bool Occlusion { get; private set; } = true;
+        public bool NativeScanActive { get; set; }
         int thermal, applied = -1;
         float nextCheck, nextFps, accumulated;
         int frames;
@@ -36,7 +37,7 @@ namespace CardboardXR.Demos
         }
         void Start()
         {
-            if (HandMask != null)
+            if (false && HandMask != null)
             {
                 var go = new GameObject("Estimated hand depth mask");
                 go.transform.SetParent(transform,false);
@@ -49,6 +50,7 @@ namespace CardboardXR.Demos
                 maskRenderer.receiveShadows = false;
                 maskRenderer.enabled = false;
             }
+            CoreServices.Instance?.Passthrough.SetDepthEnabled(Occlusion);
             Apply();
         }
         public void CycleProfile()
@@ -61,12 +63,13 @@ namespace CardboardXR.Demos
         public void ToggleOcclusion()
         {
             Occlusion=!Occlusion;
+            CoreServices.Instance?.Passthrough.SetDepthEnabled(Occlusion);
             PlayerPrefs.SetInt("SkunkJam.Occlusion",Occlusion?1:0);
         }
         void Apply()
         {
             var core=CoreServices.Instance;
-            if(core==null) return;
+            if(core==null || NativeScanActive) return;
             int effective=thermal>=2?0:Profile;
             if(applied==effective)return;
             applied=effective;
@@ -80,6 +83,7 @@ namespace CardboardXR.Demos
         {
             accumulated+=Time.unscaledDeltaTime;frames++;
             if(accumulated>=0.8f){FPS=frames/accumulated;frames=0;accumulated=0;}
+            if(NativeScanActive)return;
             if(Time.unscaledTime>=nextCheck)
             {
                 nextCheck=Time.unscaledTime+2f;
