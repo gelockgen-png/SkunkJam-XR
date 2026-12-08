@@ -67,11 +67,15 @@ namespace CardboardXR.Hands
         public enum HudMode { Follow, Stay, Locked }
         HudMode m_Mode;
         bool m_Reach;
+        float m_LastScale=-1f;
+        Quaternion m_SummonedRotation=Quaternion.identity;
+        public event System.Action Recalled;
         public void CycleMode()
         {
             m_Mode = (HudMode)(((int)m_Mode + 1) % 3);
-            PlayerPrefs.SetInt("SkunkJam.HudMode", (int)m_Mode);
+            PlayerPrefs.SetInt("SkunkJam.V004.HudMode", (int)m_Mode);
             m_Center = m_Fusion.transform.position;
+            m_SummonedRotation=m_Fusion.transform.rotation;
             m_PanelYaw = HeadYaw();
             m_CenterVelocity = Vector3.zero;
             m_YawSpeed = 0;
@@ -82,7 +86,7 @@ namespace CardboardXR.Hands
         public void ToggleReach()
         {
             m_Reach = !m_Reach;
-            PlayerPrefs.SetInt("SkunkJam.Reach", m_Reach ? 1 : 0);
+            PlayerPrefs.SetInt("SkunkJam.V004.Reach", m_Reach ? 1 : 0);
             PlacePanel();
             UpdateModeLabels();
         }
@@ -122,8 +126,8 @@ namespace CardboardXR.Hands
         void Awake()
         {
             s_Instance = this;
-            m_Mode = (HudMode)Mathf.Clamp(PlayerPrefs.GetInt("SkunkJam.HudMode", 0), 0, 2);
-            m_Reach = PlayerPrefs.GetInt("SkunkJam.Reach", 0) != 0;
+            m_Mode = (HudMode)Mathf.Clamp(PlayerPrefs.GetInt("SkunkJam.V004.HudMode", 0), 0, 2);
+            m_Reach = PlayerPrefs.GetInt("SkunkJam.V004.Reach", 0) != 0;
             UpdateModeLabels();
             m_Panel.gameObject.SetActive(false);
             m_Button.gameObject.SetActive(false);
@@ -158,6 +162,7 @@ namespace CardboardXR.Hands
         public void Open()
         {
             m_PanelYaw = HeadYaw();
+            m_SummonedRotation=m_Fusion.transform.rotation;
             m_Following = false;
             m_YawSpeed = 0f;
             m_Center = m_Fusion.transform.position;
@@ -172,6 +177,7 @@ namespace CardboardXR.Hands
             }
             ShowButton(false);
             m_Palm.Reset();
+            Recalled?.Invoke();
         }
 
         // The panel's X button, and any move to another scene.
@@ -220,30 +226,33 @@ namespace CardboardXR.Hands
         // M3Theme.k_OverlayDistance from the head along the panel's heading, a little below eye level, facing it.
         void PlacePanel()
         {
-            var distance = m_Reach ? 0.62f : M3Theme.k_OverlayDistance;
-            var canvas = m_Panel.GetComponent<M3Canvas>();
-            if (Mathf.Abs(canvas.Distance-distance)>0.001f)
+            var distance=m_Reach?.62f:1.05f;
+            var rig=m_Fusion.GetComponent<StereoRig>();
+            float zoom=rig!=null?Mathf.Max(1f,rig.ViewMagnification):1f;
+            bool library=m_Above!=null&&m_Above.gameObject.activeSelf;
+            // Fit both the dock and the library together. The hidden library must never
+            // push the dock below the visible lens area.
+            float scale=M3Theme.DpToMeters(1f,distance)*.72f/zoom;
+            if(library)
             {
-                canvas.SetDistance(distance);
-                m_Panel.GetComponent<M3Fade>().SetBaseScale(m_Panel.localScale);
+                float total=m_Panel.rect.height+m_Above.rect.height+112f;
+                scale=Mathf.Min(scale,distance*.49f/Mathf.Max(1f,total*zoom));
+                scale=Mathf.Min(scale,distance*.86f/Mathf.Max(1f,m_Above.rect.width*zoom));
             }
-            Place(m_Panel, m_Above, m_Center, m_PanelYaw);
-            if (m_Reach)
+            if(Mathf.Abs(scale-m_LastScale)>0.000002f)
             {
-                var ratio = distance / M3Theme.k_OverlayDistance;
-                var aboveWorld = m_Above != null ? m_Above.position : Vector3.zero;
-                m_Panel.position = m_Center + (m_Panel.position - m_Center) * ratio;
-                if (m_Above != null) m_Above.position = m_Center + (aboveWorld - m_Center) * ratio;
+                m_LastScale=scale;
+                m_Panel.GetComponent<M3Fade>().SetBaseScale(Vector3.one*scale);
             }
-            if(m_Mode==HudMode.Locked)
-            {
-                var correction=m_Fusion.transform.rotation*Quaternion.Inverse(Quaternion.Euler(0,m_PanelYaw,0));
-                var p=m_Panel.position;var r=m_Panel.rotation;
-                var a=m_Above!=null?m_Above.position:Vector3.zero;
-                var ar=m_Above!=null?m_Above.rotation:Quaternion.identity;
-                m_Panel.SetPositionAndRotation(m_Center+correction*(p-m_Center),correction*r);
-                if(m_Above!=null)m_Above.SetPositionAndRotation(m_Center+correction*(a-m_Center),correction*ar);
-            }
+            Quaternion rotation;
+            if(m_Mode==HudMode.Locked)rotation=m_Fusion.transform.rotation;
+            else if(m_Mode==HudMode.Stay)rotation=m_SummonedRotation;
+            else rotation=Quaternion.Euler(m_Fusion.transform.rotation.eulerAngles.x,m_PanelYaw,0);
+            float dockY=library?-(m_Above.rect.height*.5f+m_Panel.rect.height*.5f+20f)*scale*.55f:-.065f*distance/zoom;
+            float libraryY=library?dockY+(m_Panel.rect.height*.5f+m_Above.rect.height*.5f+20f)*scale:0f;
+            m_Panel.SetPositionAndRotation(m_Center+rotation*new Vector3(0,dockY,distance),rotation);
+            if(m_Above!=null)
+                m_Above.SetPositionAndRotation(m_Center+rotation*new Vector3(0,libraryY,distance),rotation);
         }
 
         // How far below the line of sight the panel goes, in degrees, for a panel and the one above it
@@ -271,7 +280,7 @@ namespace CardboardXR.Hands
         {
             if (!IsOpen)
                 return;
-            if (m_Mode == HudMode.Stay) return;
+            if (m_Mode == HudMode.Stay) { PlacePanel(); return; }
             if (m_Mode == HudMode.Locked)
             {
                 m_Center = m_Fusion.transform.position;
