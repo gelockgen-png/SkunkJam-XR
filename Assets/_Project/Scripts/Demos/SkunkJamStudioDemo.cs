@@ -86,7 +86,7 @@ namespace CardboardXR.Demos
                     Add("New display",0,0,()=>{var w=SkunkJamWorkspace.Instance;if(w==null||!w.OpenWindow())Message("Tracking required, or 3-display limit reached.");else Message(w.Summary);});
                     Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     Add("Next display",0,1,()=>SkunkJamWorkspace.Instance?.NextSelected());
-                    Add("Play / pause",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
+                    Add("Play / mute",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
                     Add("Laptop mirror",0,2,()=>{SkunkJamWorkspace.Instance?.MirrorSelected();M3Fade.Hide(panel.gameObject);});
                     Add("Movie mode",1,2,()=>SkunkJamWorkspace.Instance?.ToggleCinema());
                     Add("Screen curve",0,3,()=>SkunkJamWorkspace.Instance?.CurveSelected());
