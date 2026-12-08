@@ -221,7 +221,12 @@ namespace CardboardXR.Hands
         void PlacePanel()
         {
             var distance = m_Reach ? 0.62f : M3Theme.k_OverlayDistance;
-            m_Panel.GetComponent<M3Canvas>().SetDistance(distance);
+            var canvas = m_Panel.GetComponent<M3Canvas>();
+            if (Mathf.Abs(canvas.Distance-distance)>0.001f)
+            {
+                canvas.SetDistance(distance);
+                m_Panel.GetComponent<M3Fade>().SetBaseScale(m_Panel.localScale);
+            }
             Place(m_Panel, m_Above, m_Center, m_PanelYaw);
             if (m_Reach)
             {
