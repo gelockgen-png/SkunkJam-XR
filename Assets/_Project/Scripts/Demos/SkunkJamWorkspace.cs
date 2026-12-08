@@ -8,6 +8,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Video;
+using UnityEngine.SceneManagement;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.ARSubsystems;
 
@@ -24,7 +25,7 @@ namespace CardboardXR.Demos
             public int slot, fileIndex=-1, sizeIndex=0;
             public Transform root, picture;
             public Material material, frameMaterial;
-            public bool controlsVisible=true;
+            public bool controlsVisible=true, focused;
             public RenderTexture texture;
             public VideoPlayer player;
             public TMP_Text title;
@@ -43,7 +44,7 @@ namespace CardboardXR.Demos
         Transform roomRoot;
         public Transform GetRoomRoot()
         {
-            if(roomRoot==null){roomRoot=new GameObject("Persistent room map").transform;roomRoot.SetParent(transform,false);}
+            if(roomRoot==null){roomRoot=new GameObject("Persistent room map").transform;SceneManager.MoveGameObjectToScene(roomRoot.gameObject,gameObject.scene);roomRoot.SetParent(transform,false);}
             return roomRoot;
         }
         Window selected, keyboardOwner;
@@ -62,7 +63,7 @@ namespace CardboardXR.Demos
         public void KeyboardSelected(){if(selected!=null)ShowKeyboard(selected);}
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
-        public void FocusSelected(){if(selected==null)return;selected.sizeIndex=3;SetSize(selected);Place(selected,true);}
+        public void FocusSelected(){if(selected==null)return;selected.focused=true;selected.sizeIndex=3;SetSize(selected);Place(selected,true);}
         public void ToggleCinema(){if(core==null||!core.State.SixDof)return;core.Passthrough.Toggle();if(!core.Passthrough.IsOn&&selected!=null)FocusSelected();}
         public static SkunkJamWorkspace Instance {get;private set;}
         string Folder=>Path.Combine(Application.persistentDataPath,"Videos");
@@ -82,6 +83,7 @@ namespace CardboardXR.Demos
             while(windows.Exists(w=>w.slot==slot))slot++;
             var w=new Window{slot=slot,placement=Placement.Stay};
             w.root=new GameObject("Spatial Display "+(slot+1)).transform;
+            SceneManager.MoveGameObjectToScene(w.root.gameObject,gameObject.scene);
             w.root.SetParent(transform,false);
             // Real 3D geometry, same URP camera/depth pipeline as the arena.
             var frame=GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -154,6 +156,7 @@ namespace CardboardXR.Demos
             var heading=w.placement==Placement.Locked?core.Head.rotation:Heading();
             // Slot 0 is centered; secondary displays are arranged on either side.
             float zoom=Mathf.Max(1f,core.Rig.ViewMagnification);
+            focus=focus||w.focused;
             float yaw=focus?0:w.slot==0?0:w.slot==1?-34:34;
             var rot=heading*Quaternion.Euler(0,yaw,0);
             float distance=Mathf.Max(2.0f,w.picture.localScale.x*1.10f)*zoom;
@@ -213,7 +216,7 @@ namespace CardboardXR.Demos
         public void RecallAll()
         {
             if(core==null||!core.Fusion.IsArTracking)return;
-            foreach(var w in windows){w.controlsVisible=true;Place(w);w.root.GetChild(2).gameObject.SetActive(w.visible);}
+            foreach(var w in windows){w.focused=false;w.controlsVisible=true;Place(w);w.root.GetChild(2).gameObject.SetActive(w.visible);}
         }
         public void CloseAll()
         {
@@ -255,6 +258,7 @@ namespace CardboardXR.Demos
         void Play(Window w,string url,string label)
         {
             w.player.Stop();w.name=label;w.status="Loading";w.wantedPlay=true;
+            w.player.isLooping=label.StartsWith("SkunkJamCinema",StringComparison.OrdinalIgnoreCase);
             w.player.url=url;w.player.Prepare();
         }
         void NextFile(Window w)
@@ -266,8 +270,8 @@ namespace CardboardXR.Demos
                 foreach(var f in Directory.GetFiles(Folder))
                     if(IsVideoPath(f))files.Add(f);
                 files.Sort(StringComparer.OrdinalIgnoreCase);
-                var sample=Path.Combine(Application.streamingAssetsPath,"SkunkJamCinema.mp4");
-                if(File.Exists(sample))files.Add(sample);
+                foreach(var name in new[]{"SkunkJamCinema.mp4","SkunkJamCinema2.mp4"})
+                {var sample=Path.Combine(Application.streamingAssetsPath,name);if(File.Exists(sample))files.Add(sample); }
                 if(files.Count==0){w.status="Add MP4 in Files / Videos";return;}
                 if(w.fileIndex<0)w.fileIndex=w.slot%files.Count;else w.fileIndex=(w.fileIndex+1)%files.Count;
                 string file=files[w.fileIndex];Play(w,new Uri(file).AbsoluteUri,Path.GetFileNameWithoutExtension(file));
@@ -278,7 +282,9 @@ namespace CardboardXR.Demos
         {
             HideKeyboard();
             keyboardOwner=w;entry="";shift=false;
-            keyboard=M3.Canvas("Spatial URL keyboard",transform,new Vector2(660,410),.7f,Panel,22);
+            keyboard=M3.Canvas("Spatial URL keyboard",null,new Vector2(660,410),.7f,Panel,22);
+            SceneManager.MoveGameObjectToScene(keyboard.gameObject,gameObject.scene);
+            keyboard.SetParent(transform,false);
             keyboard.gameObject.AddComponent<GazeCanvas>();
             keyboardText=M3.Text("URL",keyboard,"Enter direct HTTPS media URL",M3Theme.Type.BodyMedium,new Vector2(0,170),new Vector2(620,45),Accent);
             string[] rows={"1234567890","qwertyuiop","asdfghjkl-","zxcvbnm._/"};
