@@ -8,6 +8,8 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Video;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
 
 namespace CardboardXR.Demos
 {
@@ -28,11 +30,15 @@ namespace CardboardXR.Demos
             public M3Button audio, mode;
             public Placement placement;
             public Pose anchor;
+            public ARAnchor nativeAnchor;
+            public int anchorRevision;
+            public bool anchorPending;
             public bool anchorValid, wantedPlay, suspended, visible=true;
             public string name="No video", status="Choose a file";
         }
         readonly List<Window> windows=new();
         CoreServices core;
+        ARAnchorManager anchorManager;
         Window selected, keyboardOwner;
         RectTransform keyboard;
         TMP_Text keyboardText;
@@ -43,6 +49,13 @@ namespace CardboardXR.Demos
         static readonly Color Accent=new(.65f,.83f,1f);
         public int Count=>windows.Count;
         public string Summary=>windows.Count+" / "+MaxWindows+" displays";
+        public void NextSelected(){if(windows.Count==0)return;int i=windows.IndexOf(selected);selected=windows[(i+1)%windows.Count];ApplyAudio();}
+        public void ToggleSelected(){if(selected!=null)Toggle(selected);}
+        public void NextSelectedFile(){if(selected!=null)NextFile(selected);}
+        public void KeyboardSelected(){if(selected!=null)ShowKeyboard(selected);}
+        public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
+        public void FocusSelected(){if(selected==null)return;selected.sizeIndex=3;SetSize(selected);Place(selected,true);}
+        public void ToggleCinema(){if(core==null||!core.State.SixDof)return;core.Passthrough.Toggle();if(!core.Passthrough.IsOn&&selected!=null)FocusSelected();}
         public static SkunkJamWorkspace Instance {get;private set;}
         string Folder=>Path.Combine(Application.persistentDataPath,"Videos");
 
@@ -51,6 +64,7 @@ namespace CardboardXR.Demos
         {
             core=CoreServices.Instance;
             if(core!=null)core.Fusion.ModeChanging+=OnModeChanging;
+            anchorManager=FindFirstObjectByType<ARAnchorManager>();
         }
         public bool OpenWindow()
         {
@@ -107,14 +121,14 @@ namespace CardboardXR.Demos
             w.mode=M3.Button("Mode",bar,"Stay",M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
-            M3.Button("Size",bar,"Size",M3Button.Variant.Text,new Vector2(-110,-48),()=>{w.sizeIndex=(w.sizeIndex+1)%3;SetSize(w);},width:100);
+            M3.Button("Size",bar,"Size",M3Button.Variant.Text,new Vector2(-110,-48),()=>{w.sizeIndex=(w.sizeIndex+1)%4;SetSize(w);},width:100);
             M3.Button("Back",bar,"-10s",M3Button.Variant.Text,new Vector2(0,-48),()=>Seek(w,-10),width:100);
             M3.Button("Forward",bar,"+10s",M3Button.Variant.Text,new Vector2(110,-48),()=>Seek(w,10),width:100);
             M3.Button("Place",bar,"Place",M3Button.Variant.Text,new Vector2(220,-48),()=>Place(w),width:100);
         }
         void SetSize(Window w)
         {
-            float width=new[]{1.25f,1.8f,2.4f}[w.sizeIndex],height=width*9f/16f;
+            float width=new[]{1.25f,1.8f,2.4f,4.0f}[w.sizeIndex],height=width*9f/16f;
             w.picture.localScale=new Vector3(width,height,1);
             w.root.GetChild(0).localScale=new Vector3(width+.045f,height+.045f,.025f);
             var bar=(RectTransform)w.root.GetChild(2);
@@ -127,32 +141,65 @@ namespace CardboardXR.Demos
             var f=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);
             return f.sqrMagnitude<.001f?Quaternion.identity:Quaternion.LookRotation(f.normalized,Vector3.up);
         }
-        Pose Target(Window w)
+        Pose Target(Window w,bool focus=false)
         {
             var heading=w.placement==Placement.Locked?core.Head.rotation:Heading();
             // Slot 0 is centered; secondary displays are arranged on either side.
-            float yaw=w.slot==0?0:w.slot==1?-37:37;
+            float zoom=Mathf.Max(1f,core.Rig.ViewMagnification);
+            float yaw=focus?0:w.slot==0?0:w.slot==1?-34:34;
             var rot=heading*Quaternion.Euler(0,yaw,0);
-            return new Pose(core.Head.position+rot*new Vector3(0,.22f,2.35f),rot);
+            float distance=Mathf.Max(2.0f,w.picture.localScale.x*1.10f)*zoom;
+            if(focus&&!core.Passthrough.IsOn)distance=3.4f;
+            return new Pose(core.Head.position+rot*new Vector3(0,.22f,distance),rot);
         }
-        void Place(Window w)
+        void Place(Window w,bool focus=false)
         {
             if(core==null||!core.Fusion.IsArTracking)return;
-            var pose=Target(w);
+            var pose=Target(w,focus);
             w.root.SetPositionAndRotation(pose.position,pose.rotation);
-            var session=core.Fusion.SessionToWorld;
-            var inv=Quaternion.Inverse(session.rotation);
-            w.anchor=new Pose(inv*(pose.position-session.position),inv*pose.rotation);
-            w.anchorValid=true;
+            if(w.placement==Placement.Stay)AttachAnchor(w,pose);
+        }
+        void RemoveAnchor(Window w)
+        {
+            w.anchorRevision++;w.anchorPending=false;w.anchorValid=false;
+            if(w.nativeAnchor!=null && anchorManager!=null && anchorManager.enabled)
+                anchorManager.TryRemoveAnchor(w.nativeAnchor);
+            w.nativeAnchor=null;
+        }
+        async void AttachAnchor(Window w,Pose pose)
+        {
+            RemoveAnchor(w);
+            int revision=w.anchorRevision;
+            if(anchorManager==null||!anchorManager.enabled||anchorManager.subsystem==null)
+            {w.status="Anchor unavailable. Use Follow.";w.placement=Placement.Follow;w.mode.Text="Follow";return;}
+            w.anchorPending=true;
+            try
+            {
+                var result=await anchorManager.TryAddAnchorAsync(pose);
+                if(this==null)return;
+                if(!windows.Contains(w)||revision!=w.anchorRevision)
+                {
+                    if(result.status.IsSuccess()&&result.value!=null&&anchorManager!=null&&anchorManager.enabled)
+                        anchorManager.TryRemoveAnchor(result.value);
+                    return;
+                }
+                w.anchorPending=false;
+                if(result.status.IsSuccess()&&result.value!=null)
+                {w.nativeAnchor=result.value;w.anchorValid=true;w.status="AR anchor ready";}
+                else {w.placement=Placement.Follow;w.mode.Text="Follow";w.status="Anchor failed; following";}
+            }
+            catch(Exception e)
+            {
+                if(this!=null&&windows.Contains(w)&&revision==w.anchorRevision)
+                {w.anchorPending=false;w.placement=Placement.Follow;w.mode.Text="Follow";w.status="Anchor failed";Debug.LogWarning(e.Message);}
+            }
         }
         void CycleMode(Window w)
         {
             w.placement=(Placement)(((int)w.placement+1)%3);
             if(w.placement==Placement.Stay)
-            {
-                var session=core.Fusion.SessionToWorld;var inv=Quaternion.Inverse(session.rotation);
-                w.anchor=new Pose(inv*(w.root.position-session.position),inv*w.root.rotation);w.anchorValid=core.Fusion.IsArTracking;
-            }
+                AttachAnchor(w,new Pose(w.root.position,w.root.rotation));
+            else RemoveAnchor(w);
             w.mode.Text=w.placement.ToString();
         }
         public void RecallAll()
@@ -169,6 +216,7 @@ namespace CardboardXR.Demos
         {
             if(!windows.Remove(w))return;
             if(keyboardOwner==w)HideKeyboard();
+            RemoveAnchor(w);
             w.player.Stop();w.player.targetTexture=null;
             Destroy(w.root.gameObject);
             w.texture.Release();Destroy(w.texture);Destroy(w.material);
@@ -236,7 +284,10 @@ namespace CardboardXR.Demos
             M3.Button("Delete",keyboard,"Delete",M3Button.Variant.Outlined,new Vector2(0,-145),()=>{if(entry.Length>0)entry=entry.Substring(0,entry.Length-1);UpdateKeyboard();},width:115);
             M3.Button("Play URL",keyboard,"Play URL",M3Button.Variant.Filled,new Vector2(130,-145),SubmitUrl,width:140);
             M3.Button("Hide",keyboard,"Hide",M3Button.Variant.Text,new Vector2(265,-145),HideKeyboard,width:105);
-            var rot=Heading();keyboard.SetPositionAndRotation(core.Head.position+rot*new Vector3(0,-.13f,.7f),rot);
+            var rot=core.Head.rotation;
+            float zoom=Mathf.Max(1f,core.Rig.ViewMagnification);
+            keyboard.GetComponent<M3Fade>().SetBaseScale(Vector3.one*M3Theme.DpToMeters(1f,.7f)*.65f/zoom);
+            keyboard.SetPositionAndRotation(core.Head.position+rot*new Vector3(0,-.055f,.7f),rot);
         }
         void Append(string text){if(entry.Length+text.Length<=2048)entry+=text;UpdateKeyboard();}
         void UpdateKeyboard(){if(keyboardText!=null)keyboardText.text=entry.Length==0?"Enter direct HTTPS media URL":entry.Length>75?"…"+entry.Substring(entry.Length-74):entry;}
@@ -254,7 +305,7 @@ namespace CardboardXR.Demos
         void OnModeChanging(HeadPoseFusion.Mode mode)
         {
             // A new AR session has a different origin; never silently reuse the old anchor.
-            foreach(var w in windows){w.anchorValid=false;Suspend(w,true);}
+            foreach(var w in windows){RemoveAnchor(w);Suspend(w,true);}
             HideKeyboard();
         }
         void Suspend(Window w,bool suspend)
@@ -272,7 +323,8 @@ namespace CardboardXR.Demos
             bool visible=tracking&&!scanning;
             foreach(var w in windows)
             {
-                bool show=visible&&(w.anchorValid||w.placement!=Placement.Stay);
+                bool anchored=w.nativeAnchor!=null&&w.nativeAnchor.trackingState==TrackingState.Tracking;
+                bool show=visible&&(anchored||w.anchorPending||w.placement!=Placement.Stay);
                 // Disable the actual graphics instead of the whole root, preserving player state.
                 if(w.visible!=show)
                 {
@@ -284,8 +336,7 @@ namespace CardboardXR.Demos
                 if(!show)continue;
                 if(w.placement==Placement.Stay)
                 {
-                    var s=core.Fusion.SessionToWorld;
-                    w.root.SetPositionAndRotation(s.position+s.rotation*w.anchor.position,s.rotation*w.anchor.rotation);
+                    if(anchored)w.root.SetPositionAndRotation(w.nativeAnchor.transform.position,w.nativeAnchor.transform.rotation);
                 }
                 else
                 {
@@ -295,6 +346,7 @@ namespace CardboardXR.Demos
                 Suspend(w,false);
             }
             if(!visible&&keyboard!=null)HideKeyboard();
+            if(keyboard!=null&&Vector3.Angle(core.Head.forward,keyboard.position-core.Head.position)>35f/Mathf.Max(1f,core.Rig.ViewMagnification))HideKeyboard();
             if(Time.unscaledTime<nextStatus)return;
             nextStatus=Time.unscaledTime+.5f;
             foreach(var w in windows)
