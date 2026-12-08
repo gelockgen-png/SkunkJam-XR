@@ -1,0 +1,271 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using CardboardXR.Interaction;
+using CardboardXR.UI;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Video;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.ARSubsystems;
+using TMPro;
+
+namespace CardboardXR.Demos
+{
+    // Environment-only preview and local cinema. No physical locomotion or collision guarantees.
+    public sealed class SkunkJamStudioDemo : Demo
+    {
+        public enum StudioMode { Arena, Room, Cinema, Settings }
+        public StudioMode Mode;
+        public Transform EnvironmentRoot;
+        public Material LineMaterial, CinemaMaterial;
+        CoreServices core;
+        RectTransform panel;
+        TMP_Text status;
+        Transform mapRoot, screenRoot;
+        VideoPlayer player;
+        RenderTexture videoTexture;
+        Material screenMaterial;
+        TouchScreenKeyboard keyboard;
+        string[] videos=Array.Empty<string>();
+        int videoIndex=-1, viewIndex, screenSize=1;
+        bool follow, playing, roomSaved, returnToPass;
+        float nextStatus;
+        Vector3 screenOffset;
+        readonly List<Surface> surfaces=new();
+        [Serializable] class Surface { public Vector3 position,size; public Quaternion rotation; }
+        [Serializable] class Layout { public List<Surface> surfaces=new(); }
+        string MapFile=>Path.Combine(Application.persistentDataPath,"skunkjam-room-preview.json");
+        string VideoFolder=>Path.Combine(Application.persistentDataPath,"Videos");
+        static readonly Color Accent=new(0.59f,0.80f,1f);
+        public override void OnDemoEnter(CoreServices services)
+        {
+            core=services;
+            switch(Mode)
+            {
+                case StudioMode.Arena:
+                    MakePanel("SKUNKJAM / ARENA","Seated environment preview. No real-world movement.");
+                    Add("Change view",0,0,NextArenaView); Add("Passthrough",1,0,ExitArena); break;
+                case StudioMode.Room:
+                    mapRoot=new GameObject("Room surface previews").transform;
+                    mapRoot.SetParent(transform,false);
+                    MakePanel("SKUNKJAM / ROOM","Scan surfaces while stationary. Keep camera view visible.");
+                    Add("Scan",0,0,()=>{core.Boundary.ScanRoom();Message("Scanning surfaces...");});
+                    Add("Capture",1,0,Capture);
+                    Add("Save preview",0,1,Save);
+                    Add("Load preview",1,1,Load);
+                    Add("Clear",0,2,ClearMap);
+                    break;
+                case StudioMode.Cinema:
+                    MakePanel("SKUNKJAM / CINEMA","Local MP4 or direct HTTPS video. Remove viewer for URL input.");
+                    CreateCinema(); RefreshVideos();
+                    Add("Play / pause",0,0,TogglePlay);Add("Next video",1,0,NextVideo);
+                    Add("Screen size",0,1,ResizeScreen);Add("Stay / follow",1,1,()=>{follow=!follow;Message(follow?"Screen follows":"Screen stays");});
+                    Add("Video URL",0,2,EnterURL);Add("YouTube ↗",1,2,OpenYouTube);
+                    Add("Passthrough",0,3,()=>core.Passthrough.Toggle());Add("Reposition",1,3,PlaceScreen);
+                    break;
+                default:
+                    MakePanel("SKUNKJAM / SYSTEM","Adjust quality and experimental hand depth.");
+                    Add("Quality mode",0,0,()=>SkunkJamRuntime.Instance.CycleProfile());
+                    Add("Hand depth",1,0,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
+                    Add("Recenter",0,1,core.Fusion.Recenter);Add("Passthrough",1,1,core.Passthrough.Toggle);
+                    break;
+            }
+            Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
+            Add("Move panel",1,4,PlacePanel);
+            PlacePanel();
+        }
+        void MakePanel(string title,string subtitle)
+        {
+            panel=M3.Canvas("SkunkJam "+Mode,transform,new Vector2(450,442),0.78f,new Color(0.077f,0.083f,0.113f,0.97f),24);
+            panel.gameObject.AddComponent<GazeCanvas>();
+            M3.Text("Header",panel,title,M3Theme.Type.TitleLarge,new Vector2(0,181),new Vector2(414,36),Accent);
+            status=M3.Text("Status",panel,subtitle,M3Theme.Type.BodyMedium,new Vector2(0,139),new Vector2(414,44),M3Theme.OnSurface);
+        }
+        void Add(string label,int column,int row,UnityEngine.Events.UnityAction action)
+        {
+            M3.Button(label,panel,label,M3Button.Variant.Tonal,new Vector2(column==0?-104:104,80-row*63),action,width:198);
+        }
+        void Message(string value){if(status!=null)status.text=value;}
+        Quaternion Heading()
+        {
+            var direction=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);
+            return direction.sqrMagnitude<0.001f?Quaternion.identity:Quaternion.LookRotation(direction.normalized,Vector3.up);
+        }
+        void PlacePanel()
+        {
+            if(core==null||panel==null)return;
+            var rot=Heading();
+            // Cinema controls sit below the picture; other apps use a reachable floating panel.
+            var offset=Mode==StudioMode.Cinema?new Vector3(0,-0.25f,0.85f):new Vector3(0,-0.08f,0.78f);
+            panel.SetPositionAndRotation(core.Head.position+rot*offset,rot);
+        }
+        void NextArenaView()
+        {
+            if(EnvironmentRoot==null)return;
+            // Reposition the virtual exhibit around the seated viewer, not the XR tracking origin.
+            Vector3[] viewpoints={new(0,0,-1.5f),new(-1.7f,0,1.25f),new(1.7f,0,1.25f)};
+            viewIndex=(viewIndex+1)%viewpoints.Length;
+            var point=viewpoints[viewIndex];
+            var h=core.Head.position;
+            EnvironmentRoot.position=new Vector3(h.x-point.x,h.y-1.35f,h.z-point.z);
+            Message("View "+(viewIndex+1)+" / 3. Remain stationary.");
+            PlacePanel();
+        }
+        void ExitArena(){core.Passthrough.Choose(true);core.Demos.ExitToLobby();}
+        void Capture()
+        {
+            if(!core.Fusion.IsArTracking){Message("Tracking unavailable. Scan again.");return;}
+            core.Boundary.FinishScan();
+            ClearMap();
+            var manager=FindFirstObjectByType<ARPlaneManager>();
+            if(manager==null){Message("No AR plane manager");return;}
+            var anchor=Heading();
+            mapRoot.SetPositionAndRotation(core.Head.position,anchor);
+            foreach(var plane in manager.trackables)
+            {
+                if(surfaces.Count>=64)break;
+                if(plane==null||plane.subsumedBy!=null||plane.trackingState!=TrackingState.Tracking)continue;
+                var size=plane.size;
+                if(size.x<0.15f||size.y<0.15f)continue;
+                Vector2 center=plane.centerInPlaneSpace;
+                var world=plane.transform.TransformPoint(new Vector3(center.x,0,center.y));
+                // A surface slab, not an inferred solid piece of furniture.
+                var s=new Surface{position=mapRoot.InverseTransformPoint(world),rotation=Quaternion.Inverse(anchor)*plane.transform.rotation,
+                    size=new Vector3(Mathf.Min(size.x,12f),0.025f,Mathf.Min(size.y,12f))};
+                surfaces.Add(s);DrawSurface(s);
+            }
+            Message(surfaces.Count+" surface previews. Not obstacle detection.");
+        }
+        void DrawSurface(Surface s)
+        {
+            var go=new GameObject("Detected surface outline");go.transform.SetParent(mapRoot,false);
+            go.transform.localPosition=s.position;go.transform.localRotation=s.rotation;
+            var line=go.AddComponent<LineRenderer>();line.useWorldSpace=false;
+            line.sharedMaterial=LineMaterial;line.startColor=line.endColor=Accent;
+            line.widthMultiplier=0.012f;line.shadowCastingMode=ShadowCastingMode.Off;
+            var e=s.size*0.5f;
+            Vector3[] v={new(-e.x,-e.y,-e.z),new(e.x,-e.y,-e.z),new(e.x,-e.y,e.z),new(-e.x,-e.y,e.z),
+                new(-e.x,e.y,-e.z),new(e.x,e.y,-e.z),new(e.x,e.y,e.z),new(-e.x,e.y,e.z)};
+            int[] seq={0,1,2,3,0,4,5,1,5,6,2,6,7,3,7,4};
+            var points=new Vector3[seq.Length];for(int i=0;i<seq.Length;i++)points[i]=v[seq[i]];
+            line.positionCount=points.Length;line.SetPositions(points);
+        }
+        void ClearMap()
+        {
+            if(mapRoot!=null)for(int i=mapRoot.childCount-1;i>=0;i--)Destroy(mapRoot.GetChild(i).gameObject);
+            surfaces.Clear();
+        }
+        void Save()
+        {
+            if(surfaces.Count==0){Message("Capture some surfaces first.");return;}
+            try{File.WriteAllText(MapFile,JsonUtility.ToJson(new Layout{surfaces=new List<Surface>(surfaces)},true));Message("Saved relative layout preview.");}
+            catch(Exception e){Message("Save failed: "+e.Message);}
+        }
+        void Load()
+        {
+            try
+            {
+                if(!File.Exists(MapFile)){Message("No saved preview.");return;}
+                var layout=JsonUtility.FromJson<Layout>(File.ReadAllText(MapFile));
+                ClearMap();mapRoot.SetPositionAndRotation(core.Head.position,Heading());
+                foreach(var s in layout.surfaces){if(surfaces.Count>=64)break;surfaces.Add(s);DrawSurface(s);}
+                Message("Preview placed relative to you. Not room relocalization.");
+            }
+            catch(Exception e){Message("Load failed: "+e.Message);}
+        }
+        void CreateCinema()
+        {
+            screenRoot=new GameObject("Spatial Cinema").transform;screenRoot.SetParent(transform,false);
+            var screen=GameObject.CreatePrimitive(PrimitiveType.Quad);screen.name="16:9 screen";
+            screen.transform.SetParent(screenRoot,false);Destroy(screen.GetComponent<Collider>());
+            screenMaterial=new Material(CinemaMaterial);screen.GetComponent<MeshRenderer>().sharedMaterial=screenMaterial;
+            videoTexture=new RenderTexture(960,540,0){name="Cinema 960x540"};videoTexture.Create();
+            screenMaterial.mainTexture=videoTexture;
+            player=screenRoot.gameObject.AddComponent<VideoPlayer>();
+            player.playOnAwake=false;player.source=VideoSource.Url;player.renderMode=VideoRenderMode.RenderTexture;
+            player.targetTexture=videoTexture;player.aspectRatio=VideoAspectRatio.FitInside;
+            player.audioOutputMode=VideoAudioOutputMode.Direct;
+            player.waitForFirstFrame=true;player.skipOnDrop=true;player.isLooping=false;
+            player.prepareCompleted+=p=>{p.Play();playing=true;Message("Playing");};
+            player.errorReceived+=(p,e)=>{playing=false;Message("Video error. Check file or URL.");Debug.LogWarning("[Cinema] "+e);};
+            ResizeScreen();PlaceScreen();
+        }
+        void PlaceScreen()
+        {
+            if(screenRoot==null)return;
+            var rot=Heading();screenRoot.SetPositionAndRotation(core.Head.position+rot*new Vector3(0,0.35f,2.1f),rot);
+        }
+        void ResizeScreen()
+        {
+            if(screenRoot==null)return;
+            screenSize=(screenSize+1)%3;float width=new[]{1.1f,1.65f,2.2f}[screenSize];
+            screenRoot.GetChild(0).localScale=new Vector3(width,width*9f/16f,1);
+        }
+        void RefreshVideos()
+        {
+            try
+            {
+                Directory.CreateDirectory(VideoFolder);
+                var list=new List<string>();
+                foreach(var path in Directory.GetFiles(VideoFolder))
+                {
+                    var ext=Path.GetExtension(path).ToLowerInvariant();
+                    if(ext==".mp4"||ext==".mov"||ext==".m4v")list.Add(path);
+                }
+                list.Sort(StringComparer.OrdinalIgnoreCase);
+                var sample=Path.Combine(Application.streamingAssetsPath,"SkunkJamCinema.mp4");
+                if(File.Exists(sample))list.Insert(0,sample);
+                videos=list.ToArray();
+                Message(videos.Length+" videos. Files > On My iPhone > SkunkJam XR > Videos.");
+            }
+            catch(Exception e){Message("File access failed: "+e.Message);}
+        }
+        void NextVideo()
+        {
+            RefreshVideos();if(videos.Length==0)return;
+            videoIndex=(videoIndex+1)%videos.Length;PlayURL(new Uri(videos[videoIndex]).AbsoluteUri);
+        }
+        void PlayURL(string url){player.Stop();player.url=url;Message("Loading video...");player.Prepare();}
+        void TogglePlay(){if(player.isPlaying){player.Pause();playing=false;}else if(player.isPrepared){player.Play();playing=true;}else NextVideo();}
+        void EnterURL(){keyboard=TouchScreenKeyboard.Open("",TouchScreenKeyboardType.URL,false,false,false,false,"Direct HTTPS MP4 URL");}
+        void OpenYouTube(){player.Pause();Application.OpenURL("https://www.youtube.com/");}
+        void Update()
+        {
+            if(core==null)return;
+            if(keyboard!=null && keyboard.status!=TouchScreenKeyboard.Status.Visible)
+            {
+                if(keyboard.status==TouchScreenKeyboard.Status.Done)
+                {
+                    if(Uri.TryCreate(keyboard.text,UriKind.Absolute,out var uri)&&uri.Scheme=="https" &&
+                       (uri.AbsolutePath.EndsWith(".mp4",StringComparison.OrdinalIgnoreCase)||uri.AbsolutePath.EndsWith(".mov",StringComparison.OrdinalIgnoreCase)))
+                        PlayURL(uri.AbsoluteUri);
+                    else Message("Use a direct HTTPS MP4 or MOV link.");
+                }
+                keyboard=null;
+            }
+            if(Mode==StudioMode.Settings && Time.unscaledTime>=nextStatus)
+            {
+                nextStatus=Time.unscaledTime+0.5f;
+                var r=SkunkJamRuntime.Instance;
+                if(r!=null)Message($"{r.ProfileName} • {r.FPS:F0} FPS • {r.ThermalLabel}\nHand depth: {(r.Occlusion?"On":"Off")}");
+            }
+        }
+        void LateUpdate()
+        {
+            if(follow&&screenRoot!=null&&core!=null)
+            {
+                var rot=Heading();var dt=1f-Mathf.Exp(-Time.unscaledDeltaTime*3f);
+                screenRoot.position=Vector3.Lerp(screenRoot.position,core.Head.position+rot*new Vector3(0,0.35f,2.1f),dt);
+                screenRoot.rotation=Quaternion.Slerp(screenRoot.rotation,rot,dt);
+            }
+        }
+        public override void OnDemoExit(CoreServices services)
+        {
+            if(player!=null)player.Stop();
+            if(videoTexture!=null){videoTexture.Release();Destroy(videoTexture);}
+            if(screenMaterial!=null)Destroy(screenMaterial);
+            core=null;
+        }
+    }
+}
