@@ -111,7 +111,7 @@ namespace CardboardXR.Demos
             panel=M3.Canvas("SkunkJam "+Mode,transform,new Vector2(450,442),0.78f,new Color(0.077f,0.083f,0.113f,0.97f),24);
             panel.gameObject.AddComponent<GazeCanvas>();
             M3.Text("Header",panel,title,M3Theme.Type.TitleLarge,new Vector2(0,181),new Vector2(414,36),Accent);
-            status=M3.Text("Status",panel,subtitle,M3Theme.Type.BodyMedium,new Vector2(0,139),new Vector2(414,44),M3Theme.OnSurface);
+            status=M3.Text("Status",panel,subtitle,M3Theme.Type.BodyMedium,new Vector2(0,140),new Vector2(414,56),M3Theme.OnSurface);
         }
         void Add(string label,int column,int row,UnityEngine.Events.UnityAction action)
         {
