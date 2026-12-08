@@ -56,6 +56,17 @@ namespace CardboardXR.Stereo
         GameObject m_Compositor;
         LensDistortion m_Lens;
         public float ViewMagnification {get;private set;}=1f;
+        public bool TryScreenRay(Vector2 pixel,out Ray ray)
+        {
+            ray=default;
+            if(m_Lens==null||Screen.width<=0||Screen.height<=0)return false;
+            Vector2 uv=new Vector2(pixel.x/Screen.width,pixel.y/Screen.height);
+            int index=m_Mono?0:uv.x<.5f?0:1;
+            var camera=m_EyeCameras[index];if(camera==null)return false;
+            if(!m_Mono)uv=m_Lens.ScreenUvToTextureUv(uv,(Eye)index);
+            if(uv.x<0||uv.x>1||uv.y<0||uv.y>1)return false;
+            ray=camera.ViewportPointToRay(new Vector3(uv.x,uv.y,0));return true;
+        }
         // Fit the render projection to the measured camera frustum, not the camera quad.
         // Both real and virtual geometry therefore receive the same magnification.
         public void FitCameraView(bool fill, Vector2 center, Vector2 size)
