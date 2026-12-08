@@ -61,6 +61,9 @@ namespace CardboardXR.Hands
         float m_HoverSince, m_ControlDown, m_BlockUntil;
         bool m_Armed;
         Ray m_LastAim;
+        LineRenderer m_UiRay;
+        Material m_UiRayMaterial;
+        Vector3 m_HitPoint;
         int m_LastAimResult=-1;
         public static float InteractionUntil {get;private set;}
         public static bool Interacting=>Time.unscaledTime<InteractionUntil;
@@ -84,6 +87,7 @@ namespace CardboardXR.Hands
 
         void OnDisable()
         {
+            if(m_UiRay!=null)m_UiRay.enabled=false;
             EndPinch();
             m_Aims.Clear();
             m_AimTurn = Quaternion.identity;
@@ -125,7 +129,7 @@ namespace CardboardXR.Hands
                 m_TouchCandidate = null;
                 m_TouchLatched = false;
                 m_PinchSince = -1f;
-                m_Armed=false;m_PressedControl=null;m_Hover=null;m_LastAimResult=-1;
+                m_Armed=false;m_PressedControl=null;m_Hover=null;m_LastAimResult=-1;if(m_UiRay!=null)m_UiRay.enabled=false;
                 return;
             }
             if (tracked)
@@ -134,7 +138,7 @@ namespace CardboardXR.Hands
                 UpdateTouch(now);
                 UpdatePinch(now);
             }
-            else { m_TouchCandidate = null; m_PinchSince = -1f; m_PressedControl=null;m_Armed=false;m_Hover=null; }
+            else { m_TouchCandidate = null; m_PinchSince = -1f; m_PressedControl=null;m_Armed=false;m_Hover=null;if(m_UiRay!=null)m_UiRay.enabled=false; }
         }
 
         void UpdateHover(float now)
@@ -144,7 +148,7 @@ namespace CardboardXR.Hands
             var joints=m_Tracker.Joints;
             // Index-directed ray, independent of the headset's gaze.
             var direction=(joints[8]-joints[5]).normalized;
-            if(direction.sqrMagnitude<.5f||m_Tracker.Presence<.65f){m_Hover=null;return;}
+            if(direction.sqrMagnitude<.5f||m_Tracker.Presence<.65f){m_Hover=null;DrawAim(false);return;}
             var raw=new Ray(joints[8],direction);
             m_LastAim=m_LastAim.direction.sqrMagnitude<.5f?raw:new Ray(raw.origin,Vector3.Slerp(m_LastAim.direction,direction,.5f));
             var previous=m_Gaze.RayOverride;
@@ -154,10 +158,29 @@ namespace CardboardXR.Hands
                 var target=m_Gaze.Target!=null?m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>():null;
                 if(target!=null&&(!target.IsInteractable()||!target.isActiveAndEnabled))target=null;
                 if(target!=m_Hover){m_Hover=target;m_HoverSince=now;}
-                if(target!=null)Guard(.22f);
+                if(target!=null){Guard(.22f);m_HitPoint=m_LastAim.GetPoint(m_Gaze.TargetDistance);}
+                DrawAim(target!=null);
             }
             finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
         }
+
+        void DrawAim(bool visible)
+        {
+            if(m_UiRay==null&&visible)
+            {
+                var shader=Shader.Find("Universal Render Pipeline/Unlit");
+                if(shader==null||!shader.isSupported)return;
+                var go=new GameObject("Spatial pointing ray");go.transform.SetParent(transform,false);
+                m_UiRay=go.AddComponent<LineRenderer>();m_UiRay.useWorldSpace=true;m_UiRay.positionCount=2;
+                m_UiRay.startWidth=.0028f;m_UiRay.endWidth=.0012f;
+                m_UiRayMaterial=new Material(shader);m_UiRayMaterial.color=new Color(.38f,.77f,1f);
+                m_UiRay.sharedMaterial=m_UiRayMaterial;m_UiRay.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            if(m_UiRay==null)return;
+            m_UiRay.enabled=visible;
+            if(visible){m_UiRay.SetPosition(0,m_LastAim.origin);m_UiRay.SetPosition(1,m_HitPoint);}
+        }
+        void OnDestroy(){if(m_UiRayMaterial!=null)Destroy(m_UiRayMaterial);}
 
         // Near touch uses the tracked index tip and the actual world-space UI geometry.
         // Require a short dwell and withdrawal; never use a stale hand to activate.
