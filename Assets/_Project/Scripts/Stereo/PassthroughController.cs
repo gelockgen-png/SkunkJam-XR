@@ -64,7 +64,9 @@ namespace CardboardXR.Stereo
         float m_LastCameraFrame=-100f;
         string m_LensStatus="ARKit automatic camera";
         public string LensStatus=>m_LensStatus;
-        public string DepthStatus {get;private set;}="Waiting for depth";
+        public string DepthStatus {get;private set;}="Depth off";
+        public bool SupportsMeasuredDepth=>(m_DepthCaps&1)!=0;
+        public void SetMeasuredDepthStatus(string status)=>DepthStatus=status;
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] static extern int SkunkJamLensKind(IntPtr handle);
         [DllImport("__Internal")] static extern int SkunkJamDepthCapabilities();
@@ -77,7 +79,7 @@ namespace CardboardXR.Stereo
             m_NextCameraCheck=0;
             m_LensStatus="Switching camera...";
         }
-        public void SetDepthEnabled(bool enabled)=>m_DepthRequested=enabled;
+        public void SetDepthEnabled(bool enabled){m_DepthRequested=enabled;DepthStatus=enabled?"Waiting for measured depth":"Depth off";}
         public void SetTextureHeight(int height)=>m_TextureHeight=Mathf.Clamp(height,360,1080);
         void ConfigureCamera()
         {
@@ -126,7 +128,7 @@ namespace CardboardXR.Stereo
         // Never allow a failed depth experiment to replace the live camera.
         void UpdateDepth()
         {
-            DepthStatus=m_DepthRequested?"Depth compositing disabled in recovery build":"Off";
+            if(!m_DepthRequested)DepthStatus="Depth off";
         }
 
         ARCameraManager m_CameraManager;
