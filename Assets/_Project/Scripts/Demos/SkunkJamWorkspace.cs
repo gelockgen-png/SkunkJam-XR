@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using CardboardXR.Interaction;
+using CardboardXR.Hands;
 using CardboardXR.Stereo;
 using CardboardXR.UI;
 using TMPro;
@@ -22,7 +23,10 @@ namespace CardboardXR.Demos
         public enum Placement { Stay, Follow, Locked }
         sealed class Window
         {
-            public int slot, fileIndex=-1, sizeIndex=0;
+            public int slot, fileIndex=-1, sizeIndex=1, curveIndex;
+            public float width=1.8f, distance=2.4f;
+            public Mesh videoMesh, rimMesh;
+            public float aspect=16f/9f;
             public Transform root, picture;
             public Material material, frameMaterial;
             public bool controlsVisible=true, focused;
@@ -63,6 +67,9 @@ namespace CardboardXR.Demos
         public void KeyboardSelected(){if(selected!=null)ShowKeyboard(selected);}
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
+        public void CurveSelected(){if(selected!=null){selected.curveIndex=(selected.curveIndex+1)%4;SetSize(selected);}}
+        public void MoveSelected(){if(selected==null)return;selected.focused=true;Place(selected,true);}
+        public void ModeSelected(){if(selected!=null)CycleMode(selected);}
         public void FocusSelected(){if(selected==null)return;selected.focused=true;selected.sizeIndex=3;SetSize(selected);Place(selected,true);}
         public void ToggleCinema(){if(core==null||!core.State.SixDof)return;core.Passthrough.Toggle();if(!core.Passthrough.IsOn&&selected!=null)FocusSelected();}
         public static SkunkJamWorkspace Instance {get;private set;}
@@ -86,14 +93,14 @@ namespace CardboardXR.Demos
             SceneManager.MoveGameObjectToScene(w.root.gameObject,gameObject.scene);
             w.root.SetParent(transform,false);
             // Real 3D geometry, same URP camera/depth pipeline as the arena.
-            var frame=GameObject.CreatePrimitive(PrimitiveType.Cube);
-            frame.name="Display frame";frame.transform.SetParent(w.root,false);
+            var frame=GameObject.CreatePrimitive(PrimitiveType.Quad);
+            frame.name="Thin display rim";frame.transform.SetParent(w.root,false);
             Destroy(frame.GetComponent<Collider>());
             var frameMat=new Material(VideoMaterial){color=new Color(.035f,.045f,.065f)};
             frame.GetComponent<MeshRenderer>().sharedMaterial=frameMat;
             w.picture=GameObject.CreatePrimitive(PrimitiveType.Quad).transform;
             w.picture.name="Video surface";w.picture.SetParent(w.root,false);
-            w.picture.localPosition=new Vector3(0,0,-.018f);
+            w.picture.localPosition=new Vector3(0,0,-.0025f);
             Destroy(w.picture.GetComponent<Collider>());
             w.material=new Material(VideoMaterial);
             w.picture.GetComponent<MeshRenderer>().sharedMaterial=w.material;
@@ -115,6 +122,9 @@ namespace CardboardXR.Demos
             p.loopPointReached+=_=>{w.wantedPlay=false;w.status="Ended";};
             // Frame material lifetime follows the individual display.
             w.frameMaterial=frameMat;
+            w.videoMesh=new Mesh{name="Rounded spatial screen"};w.rimMesh=new Mesh{name="Floating screen rim"};
+            w.picture.GetComponent<MeshFilter>().sharedMesh=w.videoMesh;
+            frame.GetComponent<MeshFilter>().sharedMesh=w.rimMesh;
             BuildControls(w);
             windows.Add(w);selected=w;SetSize(w);Place(w);ApplyAudio();
             NextFile(w);
@@ -132,19 +142,46 @@ namespace CardboardXR.Demos
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
             M3.Button("Size",bar,"Size",M3Button.Variant.Text,new Vector2(-110,-48),()=>{w.sizeIndex=(w.sizeIndex+1)%4;SetSize(w);},width:100);
-            M3.Button("Back",bar,"-10s",M3Button.Variant.Text,new Vector2(0,-48),()=>Seek(w,-10),width:100);
+            M3.Button("Curve",bar,"Curve",M3Button.Variant.Text,new Vector2(0,-48),()=>{w.curveIndex=(w.curveIndex+1)%4;SetSize(w);},width:100);
             M3.Button("Forward",bar,"+10s",M3Button.Variant.Text,new Vector2(110,-48),()=>Seek(w,10),width:100);
             M3.Button("Place",bar,"Place",M3Button.Variant.Text,new Vector2(220,-48),()=>Place(w),width:100);
         }
         void SetSize(Window w)
         {
-            float width=new[]{1.25f,1.8f,2.4f,4.0f}[w.sizeIndex],height=width*9f/16f;
-            w.picture.localScale=new Vector3(width,height,1);
-            w.root.GetChild(0).localScale=new Vector3(width+.045f,height+.045f,.025f);
+            float width=new[]{1.25f,1.8f,2.4f,4.0f}[w.sizeIndex],height=width/Mathf.Clamp(w.aspect,1.33f,2.4f);
+            w.width=width;
+            float arc=new[]{0f,20f,40f,65f}[w.curveIndex]*Mathf.Deg2Rad;
+            BuildPanelMesh(w.videoMesh,width,height,arc,.035f);
+            BuildPanelMesh(w.rimMesh,width+.009f,height+.009f,arc,.039f);
             var bar=(RectTransform)w.root.GetChild(2);
-            float scale=width/550f;
+            float scale=Mathf.Clamp(width/760f,.0015f,.0036f);
             bar.GetComponent<M3Fade>().SetBaseScale(Vector3.one*scale);
-            bar.localPosition=new Vector3(0,-height*.5f-146f*scale*.5f-.055f,-.02f);
+            bar.localPosition=new Vector3(0,-height*.5f-146f*scale*.5f-.025f,-.012f);
+        }
+        // Circular arc (not a bent cube), rounded edges; a single texture-mapped mesh.
+        public static void BuildPanelMesh(Mesh mesh,float width,float height,float arc,float corner)
+        {
+            const int columns=64;
+            var verts=new Vector3[(columns+1)*2];var uv=new Vector2[verts.Length];var triangles=new int[columns*6];
+            float radius=arc>1e-5f?width/arc:0;
+            corner=Mathf.Min(corner,Mathf.Min(width,height)*.2f);
+            for(int i=0;i<=columns;i++)
+            {
+                float u=i/(float)columns,x=(u-.5f)*width;
+                float edge=Mathf.Max(0,Mathf.Abs(x)-(width*.5f-corner));
+                float inset=corner-Mathf.Sqrt(Mathf.Max(0,corner*corner-edge*edge));
+                float y=height*.5f-inset;
+                float t=(u-.5f)*arc;
+                float px=radius>0?radius*Mathf.Sin(t):x;
+                float z=radius>0?radius*(Mathf.Cos(t)-1):0;
+                verts[2*i]=new Vector3(px,-y,z);verts[2*i+1]=new Vector3(px,y,z);
+                uv[2*i]=new Vector2(u,inset/height);uv[2*i+1]=new Vector2(u,1-inset/height);
+                if(i==columns)continue;
+                int j=i*6,k=i*2;
+                triangles[j]=k;triangles[j+1]=k+1;triangles[j+2]=k+2;
+                triangles[j+3]=k+2;triangles[j+4]=k+1;triangles[j+5]=k+3;
+            }
+            mesh.Clear();mesh.vertices=verts;mesh.uv=uv;mesh.triangles=triangles;mesh.RecalculateNormals();mesh.RecalculateBounds();
         }
         Quaternion Heading()
         {
@@ -159,17 +196,19 @@ namespace CardboardXR.Demos
             focus=focus||w.focused;
             float yaw=focus?0:w.slot==0?0:w.slot==1?-34:34;
             var rot=heading*Quaternion.Euler(0,yaw,0);
-            float distance=Mathf.Max(2.0f,w.picture.localScale.x*1.10f)*zoom;
+            float distance=w.distance;
             if(focus&&!core.Passthrough.IsOn)distance=3.4f;
             return new Pose(core.Head.position+rot*new Vector3(0,.22f,distance),rot);
         }
         void Place(Window w,bool focus=false)
         {
             if(core==null||!core.Fusion.IsArTracking)return;
+            w.distance=Mathf.Max(1.6f,w.width*1.05f)*Mathf.Max(1f,core.Rig.ViewMagnification);
             var pose=Target(w,focus);
             w.root.SetPositionAndRotation(pose.position,pose.rotation);
-            if(w.placement==Placement.Stay)AttachAnchor(w,pose);
+            if(w.placement==Placement.Stay){SaveSessionPose(w,pose);AttachAnchor(w,pose);}
         }
+        void SaveSessionPose(Window w,Pose pose){var session=core.Fusion.SessionToWorld;var inv=Quaternion.Inverse(session.rotation);w.anchor=new Pose(inv*(pose.position-session.position),inv*pose.rotation);w.anchorValid=true;}
         void RemoveAnchor(Window w)
         {
             w.anchorRevision++;w.anchorPending=false;w.anchorValid=false;
@@ -179,10 +218,10 @@ namespace CardboardXR.Demos
         }
         async void AttachAnchor(Window w,Pose pose)
         {
-            RemoveAnchor(w);
+            RemoveAnchor(w);SaveSessionPose(w,pose);
             int revision=w.anchorRevision;
             if(anchorManager==null||!anchorManager.enabled||anchorManager.subsystem==null)
-            {w.status="Anchor unavailable. Use Follow.";w.placement=Placement.Follow;w.mode.Text="Follow";return;}
+            {w.status="Session-locked (native anchor unavailable)";return;}
             w.anchorPending=true;
             try
             {
@@ -197,12 +236,12 @@ namespace CardboardXR.Demos
                 w.anchorPending=false;
                 if(result.status.IsSuccess()&&result.value!=null)
                 {w.nativeAnchor=result.value;w.anchorValid=true;w.status="AR anchor ready";}
-                else {w.placement=Placement.Follow;w.mode.Text="Follow";w.status="Anchor failed; following";}
+                else {w.status="Session-locked (native anchor failed)";}
             }
             catch(Exception e)
             {
                 if(this!=null&&windows.Contains(w)&&revision==w.anchorRevision)
-                {w.anchorPending=false;w.placement=Placement.Follow;w.mode.Text="Follow";w.status="Anchor failed";Debug.LogWarning(e.Message);}
+                {w.anchorPending=false;w.status="Session-locked";Debug.LogWarning(e.Message);}
             }
         }
         void CycleMode(Window w)
@@ -230,7 +269,7 @@ namespace CardboardXR.Demos
             RemoveAnchor(w);
             w.player.Stop();w.player.targetTexture=null;
             Destroy(w.root.gameObject);
-            w.texture.Release();Destroy(w.texture);Destroy(w.material);if(w.frameMaterial!=null)Destroy(w.frameMaterial);
+            w.texture.Release();Destroy(w.texture);Destroy(w.material);if(w.frameMaterial!=null)Destroy(w.frameMaterial);if(w.videoMesh!=null)Destroy(w.videoMesh);if(w.rimMesh!=null)Destroy(w.rimMesh);
             if(selected==w)selected=windows.Count==0?null:windows[0];
             ApplyAudio();
         }
@@ -345,7 +384,7 @@ namespace CardboardXR.Demos
             foreach(var w in windows)
             {
                 bool anchored=w.nativeAnchor!=null&&w.nativeAnchor.trackingState==TrackingState.Tracking;
-                bool show=visible&&(anchored||w.anchorPending||w.placement!=Placement.Stay);
+                bool show=visible&&(anchored||w.anchorValid||w.anchorPending||w.placement!=Placement.Stay);
                 // Disable the actual graphics instead of the whole root, preserving player state.
                 if(w.visible!=show)
                 {
@@ -357,11 +396,15 @@ namespace CardboardXR.Demos
                 if(!show)continue;
                 if(w.placement==Placement.Stay)
                 {
+                    if(HandInteractorRig.Interacting)continue;
                     if(anchored)w.root.SetPositionAndRotation(w.nativeAnchor.transform.position,w.nativeAnchor.transform.rotation);
+                    else if(w.anchorValid){var session=core.Fusion.SessionToWorld;w.root.SetPositionAndRotation(session.position+session.rotation*w.anchor.position,session.rotation*w.anchor.rotation);}
                 }
                 else
                 {
-                    var target=Target(w);float a=w.placement==Placement.Locked?1f:1-Mathf.Exp(-Time.unscaledDeltaTime*5f);
+                    if(HandInteractorRig.Interacting)continue;
+                    var target=Target(w);if(w.placement==Placement.Follow&&Vector3.Distance(w.root.position,target.position)<.35f&&Quaternion.Angle(w.root.rotation,target.rotation)<14f)continue;
+                    float a=w.placement==Placement.Locked?1f:1-Mathf.Exp(-Time.unscaledDeltaTime*3f);
                     w.root.SetPositionAndRotation(Vector3.Lerp(w.root.position,target.position,a),Quaternion.Slerp(w.root.rotation,target.rotation,a));
                 }
                 Suspend(w,false);
