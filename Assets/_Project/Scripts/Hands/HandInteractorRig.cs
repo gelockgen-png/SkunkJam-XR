@@ -143,7 +143,7 @@ namespace CardboardXR.Hands
 
         void UpdateHover(float now)
         {
-            if(m_Tracker.ResultCount==m_LastAimResult)return;
+            if(m_Feed.IsPinching||m_Tracker.ResultCount==m_LastAimResult)return;
             m_LastAimResult=m_Tracker.ResultCount;
             var joints=m_Tracker.Joints;
             // Index-directed ray, independent of the headset's gaze.
@@ -254,7 +254,7 @@ namespace CardboardXR.Hands
                 m_Armed=true;
                 return;
             }
-            if(!m_Armed||m_Pinched||now<m_BlockUntil)return;
+            if(!m_Armed||m_Pinched||now<m_BlockUntil||m_LastAim.direction.sqrMagnitude<.5f)return;
             if(m_PinchSince<0)m_PinchSince=now;
             if(now-m_PinchSince<.08f||now-m_LastTouch<.50f)return;
             m_Pinched=true;m_PinchFrame=Time.frameCount;Guard(.3f);
