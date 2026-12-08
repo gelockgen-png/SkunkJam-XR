@@ -57,12 +57,12 @@ namespace CardboardXR.Stereo
         Matrix4x4 m_DepthUv;
         bool m_DepthRequested=true;
         bool m_WantsUltraWide;
-        bool m_TryCamera=true;
+        bool m_TryCamera=false;
         int m_CameraAttempts;
         int m_DepthCaps;
         float m_NextCameraCheck;
         float m_LastCameraFrame=-100f;
-        string m_LensStatus="Starting camera";
+        string m_LensStatus="ARKit automatic camera";
         public string LensStatus=>m_LensStatus;
         public string DepthStatus {get;private set;}="Waiting for depth";
 #if UNITY_IOS && !UNITY_EDITOR
@@ -98,7 +98,9 @@ namespace CardboardXR.Stereo
                 XRCameraConfiguration? best=null;long bestScore=long.MaxValue;
                 foreach(var c in configs)
                 {
-                    if(SkunkJamLensKind(c.nativeConfigurationHandle)!=wanted)continue;
+                    int kind=SkunkJamLensKind(c.nativeConfigurationHandle);
+                    Debug.Log($"[SkunkJam] Camera format: {c.width}x{c.height} {c.framerate}fps lens={kind}");
+                    if(kind!=wanted)continue;
                     // Prefer 30 fps and an efficient 1080p-class stream; actual optical FOV
                     // comes from each new camera frame's projection, not a zoom multiplier.
                     long score=Math.Abs((c.framerate??30)-30)*1000000L+Math.Abs((long)c.width*c.height-2073600L);
@@ -120,39 +122,11 @@ namespace CardboardXR.Stereo
             m_TryCamera=false;
 #endif
         }
+        // Depth compositing is intentionally isolated from the restored color shader.
+        // Never allow a failed depth experiment to replace the live camera.
         void UpdateDepth()
         {
-            if(m_DisplayMaterial==null)return;
-            m_DisplayMaterial.SetFloat("_DepthMode",0);
-            DepthStatus="Off";
-            if(!m_On||!m_DepthRequested||!m_StableWindow||Time.unscaledTime-m_LastCameraFrame>0.2f||m_Occlusion==null)
-            {
-                if(m_Occlusion!=null && (m_DepthCaps&1)==0 && m_Occlusion.enabled)
-                {
-                    m_Occlusion.requestedHumanDepthMode=HumanSegmentationDepthMode.Disabled;
-                    m_Occlusion.requestedHumanStencilMode=HumanSegmentationStencilMode.Disabled;
-                }
-                return;
-            }
-            if(m_DepthCaps==0){DepthStatus="Unsupported";return;}
-            // Keep hand calibration's environment depth request alive. Human segmentation
-            // is requested only when LiDAR scene depth is unavailable.
-            if(!m_Occlusion.enabled)m_Occlusion.enabled=true;
-            var human=(m_DepthCaps&1)==0 && (m_DepthCaps&2)!=0;
-            m_Occlusion.requestedHumanDepthMode=human?HumanSegmentationDepthMode.Fastest:HumanSegmentationDepthMode.Disabled;
-            m_Occlusion.requestedHumanStencilMode=human?HumanSegmentationStencilMode.Fastest:HumanSegmentationStencilMode.Disabled;
-            Texture depth=null;Texture stencil=null;
-            if(human){depth=m_Occlusion.humanDepthTexture;stencil=m_Occlusion.humanStencilTexture;}
-            else m_Occlusion.TryGetEnvironmentDepthTexture(out depth);
-            if(depth==null||(human&&stencil==null)){DepthStatus="Waiting for depth";return;}
-            m_DisplayMaterial.SetTexture("_RealDepth",depth);
-            if(stencil!=null)m_DisplayMaterial.SetTexture("_HumanStencil",stencil);
-            m_DisplayMaterial.SetVector("_DepthU",new Vector4(m_DepthUv.m00,m_DepthUv.m10,m_DepthUv.m20,0));
-            m_DisplayMaterial.SetVector("_DepthV",new Vector4(m_DepthUv.m01,m_DepthUv.m11,m_DepthUv.m21,0));
-            m_DisplayMaterial.SetVector("_CameraOrigin",m_ArCamera.transform.position);
-            m_DisplayMaterial.SetVector("_CameraForward",m_ArCamera.transform.forward);
-            m_DisplayMaterial.SetFloat("_DepthMode",human?2:1);
-            DepthStatus=human?"Human segmentation":"LiDAR scene depth";
+            DepthStatus=m_DepthRequested?"Depth compositing disabled in recovery build":"Off";
         }
 
         ARCameraManager m_CameraManager;
@@ -175,16 +149,18 @@ namespace CardboardXR.Stereo
 
         public bool IsOn => m_On;
         public bool StableWindow => m_StableWindow;
+        bool m_Fill=true;
+        public bool FillView=>m_Fill;
         public void CyclePresentation()
         {
-            m_StableWindow = !m_StableWindow;
-            PlayerPrefs.SetInt("SkunkJam.StableWindow", m_StableWindow ? 1 : 0);
+            m_Fill = !m_Fill;
+            PlayerPrefs.SetInt("SkunkJam.V004.Fill", m_Fill ? 1 : 0);
             UpdatePresentationLabel();
         }
         void UpdatePresentationLabel()
         {
             if (m_PresentationButton != null)
-                m_PresentationButton.Text = m_StableWindow ? "Stable" : "World";
+                m_PresentationButton.Text = m_Fill ? "Fill" : "True scale";
         }
 
         // Where the image should be, in meters from the camera, or null for m_Distance. It eases there.
@@ -204,12 +180,15 @@ namespace CardboardXR.Stereo
             m_CameraManager = m_ArCamera.GetComponent<ARCameraManager>();
             m_Occlusion=m_ArCamera.GetComponent<AROcclusionManager>();
             m_DisplayMaterial=m_Screen.material;
+            if(m_DisplayMaterial==null||m_DisplayMaterial.shader==null||!m_DisplayMaterial.shader.isSupported)
+                Debug.LogError("[SkunkJam] Camera color shader unsupported; hiding broken renderer.");
 #if UNITY_IOS && !UNITY_EDITOR
             m_DepthCaps=SkunkJamDepthCapabilities();
 #endif
             m_PoseDriver = m_ArCamera.GetComponent<TrackedPoseDriver>();
             m_ShownDistance = m_Distance;
-            m_StableWindow = PlayerPrefs.GetInt("SkunkJam.StableWindow", 1) != 0;
+            m_StableWindow = true;
+            m_Fill=PlayerPrefs.GetInt("SkunkJam.V004.Fill",1)!=0;
             UpdatePresentationLabel();
         }
 
@@ -257,11 +236,13 @@ namespace CardboardXR.Stereo
             if (on)
             {
                 m_Fusion.SetMode(HeadPoseFusion.Mode.SixDof);
+                m_HasImage=false;
                 m_CameraManager.frameReceived += OnCameraFrame;
             }
             else
             {
                 m_CameraManager.frameReceived -= OnCameraFrame;
+                if(m_Rig!=null)m_Rig.FitCameraView(false,Vector2.zero,Vector2.zero);
             }
 
             m_PoseDriver.enabled = on;
@@ -314,7 +295,7 @@ namespace CardboardXR.Stereo
                 return;
 
             m_HasImage = true;
-            m_Screen.enabled = m_On;
+            m_Screen.enabled = m_On && m_DisplayMaterial!=null && m_DisplayMaterial.shader.isSupported;
             Debug.Log($"[Passthrough] Camera image {m_Texture.width}x{m_Texture.height}, " +
                       $"{2f * Mathf.Atan(m_FrustumSize.x / 2f) * Mathf.Rad2Deg:F0} x " +
                       $"{2f * Mathf.Atan(m_FrustumSize.y / 2f) * Mathf.Rad2Deg:F0} deg");
@@ -507,13 +488,14 @@ namespace CardboardXR.Stereo
                 return;
 
             // Eased in proportion, so moving from 2 m to 0.3 m takes as long as 0.3 m to 0.045 m would.
-            var target = Mathf.Clamp(m_FocusDistance ?? m_Distance, k_MinDistance, m_Distance);
+            var target = m_Distance; // stable camera projection, no changing fake focus plane
             var step = 1f - Mathf.Exp(-Time.unscaledDeltaTime / k_FocusSeconds);
             m_ShownDistance = Mathf.Exp(Mathf.Lerp(Mathf.Log(m_ShownDistance), Mathf.Log(target), step));
             var d = m_ShownDistance;
             var screen = m_Screen.transform;
             screen.SetLocalPositionAndRotation(new Vector3(m_FrustumCenter.x * d, m_FrustumCenter.y * d, d), Quaternion.identity);
             screen.localScale = new Vector3(m_FrustumSize.x * d, m_FrustumSize.y * d, 1f);
+            if(m_Rig!=null)m_Rig.FitCameraView(m_Fill,m_FrustumCenter,m_FrustumSize);
         }
     }
 }
