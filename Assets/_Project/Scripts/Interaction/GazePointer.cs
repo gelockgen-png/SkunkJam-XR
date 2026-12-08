@@ -163,6 +163,7 @@ namespace CardboardXR.Interaction
                 {
                     m_TouchRay=TouchRayProvider?.Invoke(pointer.position.ReadValue());
                     m_PhysicalTouch=m_TouchRay.HasValue;
+                    if(TouchRayProvider!=null&&!m_PhysicalTouch){m_TapOnScreenUi=true;return;}
                     if(m_PhysicalTouch)UpdateGaze();
                     TriggerDown();
                 }
@@ -179,7 +180,7 @@ namespace CardboardXR.Interaction
             if (pointer.press.wasReleasedThisFrame && !m_TapOnScreenUi)
             {
                 if(m_PhysicalTouch){m_TouchRay=TouchRayProvider?.Invoke(pointer.position.ReadValue());UpdateGaze();}
-                TriggerUp();m_PhysicalTouch=false;m_TouchRay=null;UpdateGaze();
+                if(m_PhysicalTouch&&!m_TouchRay.HasValue)Release(click:false);else TriggerUp();m_PhysicalTouch=false;m_TouchRay=null;UpdateGaze();
             }
         }
 
