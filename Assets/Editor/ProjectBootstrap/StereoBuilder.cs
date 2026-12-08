@@ -244,6 +244,7 @@ namespace ProjectBootstrap
             viewOptions.FindProperty("m_PresentationButton").objectReferenceValue = toolbar[7];
             viewOptions.ApplyModifiedPropertiesWithoutUndo();
             ArrangeToolbar(panel, toolbar);
+            for (var i=5;i<8;i++) ((RectTransform)toolbar[i].transform).anchoredPosition=new Vector2((i-6)*k_ToolbarItemWidth,-42f);
             BuildLibrary(panel, demos, settings, toolbar[0], catalog);
             BuildArDebugView(origin, rig, fusion, boundary, arCamera, arViewOnly);
             BuildPassthrough(passthrough, fusion, rig, arCamera, passthroughToggle, passthroughShader);
@@ -815,9 +816,9 @@ namespace ProjectBootstrap
 
         const float k_ToolbarItemWidth = 92f;
         const float k_ToolbarPadding = 12f;
-        const float k_ToolbarItemY = 0f;
+        const float k_ToolbarItemY = 42f;
         // The items' 76 dp and the padding around them.
-        const float k_ToolbarHeight = 76f + 2f * k_ToolbarPadding;
+        const float k_ToolbarHeight = 160f + 2f * k_ToolbarPadding;
 
         static M3Button ToolbarItem(RectTransform panel, string name, string icon, string label, UnityAction onClick) =>
             M3.ToolbarItem(name, panel, icon, label, new Vector2(0f, k_ToolbarItemY), k_ToolbarItemWidth, onClick);
@@ -884,9 +885,9 @@ namespace ProjectBootstrap
         static void ArrangeToolbar(RectTransform panel, M3Button[] items)
         {
             // Apps | Recenter, Scan Room | 6DoF, Passthrough.
-            var order = new[] { items[0], items[1], items[4], items[2], items[3], items[5], items[6], items[7] };
-            var groups = new[] { 0, 1, 1, 2, 2, 3, 3, 3 };
-            var dividers = new Image[4];
+            var order = new[] { items[0], items[1], items[4], items[2], items[3] };
+            var groups = new[] { 0, 1, 1, 2, 2 };
+            var dividers = new Image[3];
             for (var g = 1; g < dividers.Length; g++)
             {
                 dividers[g] = M3.Surface($"Divider {g}", panel, Vector2.zero, new Vector2(1f, M3Toolbar.k_DividerHeight),
