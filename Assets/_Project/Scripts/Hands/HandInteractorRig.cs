@@ -52,6 +52,9 @@ namespace CardboardXR.Hands
         bool m_TouchLatched;
         UnityEngine.UI.Button m_TouchCandidate;
         float m_TouchSince;
+        int m_TouchResult=-1;
+        int m_TouchSamples;
+        int m_LastTouchTrackingResult=-1;
         Vector3 m_FilteredPoint;
         bool m_FilterReady;
         // Whether this pinch took hold of something, rather than clicking.
@@ -128,22 +131,33 @@ namespace CardboardXR.Hands
         // Require a short dwell and withdrawal; never use a stale hand to activate.
         void UpdateTouch(float now)
         {
+            if(m_Tracker.ResultCount==m_LastTouchTrackingResult)return;
+            m_LastTouchTrackingResult=m_Tracker.ResultCount;
             var j = m_Tracker.Joints;
             if (m_Feed.IsPinching || m_Pinched || !m_Tracker.ShapeFits || m_Tracker.Presence < 0.65f ||
                 Vector3.Distance(j[8], j[5]) < 0.045f)
-            { m_TouchCandidate = null; return; }
+            { m_TouchCandidate = null; m_TouchSamples=0; return; }
             var dir = (j[8] - j[6]).normalized;
             if (dir.sqrMagnitude < 0.5f) return;
-            var ray = new Ray(j[8] - dir * 0.035f, dir);
-            var button = FindButton(ray, 0.065f);
+            var ray = new Ray(j[8] - dir * 0.015f, dir);
+            var button = FindButton(ray, 0.030f);
             if (button == null)
-            { m_TouchLatched = false; m_TouchCandidate = null; return; }
+            { m_TouchLatched = false; m_TouchCandidate = null; m_TouchSamples=0; return; }
             if (button != m_TouchCandidate)
-            { m_TouchCandidate = button; m_TouchSince = now; return; }
-            if (m_TouchLatched || now - m_TouchSince < 0.085f || now - m_LastTouch < 0.35f) return;
+            { m_TouchCandidate = button; m_TouchSince = now; m_TouchSamples=1; m_TouchResult=m_Tracker.ResultCount; return; }
+            if(m_TouchResult!=m_Tracker.ResultCount){m_TouchSamples++;m_TouchResult=m_Tracker.ResultCount;}
+            if (m_TouchLatched || m_TouchSamples<2 || now - m_TouchSince < 0.065f || now - m_LastTouch < 0.35f) return;
             m_TouchLatched = true;
             m_LastTouch = now;
-            button.onClick.Invoke();
+            // Use the same UI pointer event path as an ordinary gaze click, including state feedback.
+            var previous=m_Gaze.RayOverride;
+            try
+            {
+                m_Gaze.RayOverride=ray; m_Gaze.UpdateGaze();
+                if(m_Gaze.Target!=null && m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Button>()==button)
+                {m_Gaze.TriggerDown();m_Gaze.TriggerUp();}
+            }
+            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
         }
 
         static UnityEngine.UI.Button FindButton(Ray ray, float maxDistance)
