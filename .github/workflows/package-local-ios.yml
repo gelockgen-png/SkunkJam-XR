@@ -1,0 +1,51 @@
+name: Package local iOS export
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag containing SkunkJam-iOS.zip"
+        required: true
+        default: ios-export
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Download exported Xcode project
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SkunkJam-iOS.zip
+          mkdir export
+          ditto -x -k SkunkJam-iOS.zip export
+      - name: Build unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$(find "$PWD/export" -type d -name Unity-iPhone.xcodeproj -print -quit)"
+          test -n "$PROJECT"
+          cd "$(dirname "$PROJECT")"
+          xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/xcode-build.log"
+          APP="$(find "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/$(basename "$APP")"
+          cd "$RUNNER_TEMP/ipa"
+          /usr/bin/zip -qry "$GITHUB_WORKSPACE/SkunkJam-unsigned.ipa" Payload
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkunkJam-iPhone
+          path: SkunkJam-unsigned.ipa
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-build-log
+          path: ${{ runner.temp }}/xcode-build.log
+          if-no-files-found: ignore
