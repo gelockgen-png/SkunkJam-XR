@@ -74,14 +74,16 @@ namespace CardboardXR.Demos
                     Add("Clear",0,2,ClearMap);
                     Add("Native room scan",1,2,StartNativeScan);
                     Add("Room model",0,3,LoadNativeModel);
+                    Add("Recall displays",1,3,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     break;
                 case StudioMode.Cinema:
-                    MakePanel("SKUNKJAM / CINEMA","Local MP4 or direct HTTPS video. Remove viewer for URL input.");
-                    CreateCinema(); RefreshVideos();
-                    Add("Play / pause",0,0,TogglePlay);Add("Next video",1,0,NextVideo);
-                    Add("Screen size",0,1,ResizeScreen);Add("Stay / follow",1,1,()=>{follow=!follow;Message(follow?"Screen follows":"Screen stays");});
-                    Add("Video URL",0,2,EnterURL);Add("Volume",1,2,CycleVolume);
-                    Add("−10 seconds",0,3,()=>Seek(-10));Add("+10 seconds",1,3,()=>Seek(10));
+                    MakePanel("SKUNKJAM / WORKSPACE","Independent spatial video windows. MP4 / MOV / direct HTTPS.");
+                    Add("New display",0,0,()=>{var w=SkunkJamWorkspace.Instance;if(w==null||!w.OpenWindow())Message("Tracking required, or 3-display limit reached.");else Message(w.Summary);});
+                    Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
+                    Add("Close displays",0,1,()=>SkunkJamWorkspace.Instance?.CloseAll());
+                    Add("Passthrough",1,1,core.Passthrough.Toggle);
+                    Add("Open room scan",0,2,()=>{int i=core.Demos.Catalog.IndexOf("sj_room");if(i>=0)core.Demos.Enter(i);});
+                    Add("System",1,2,()=>{int i=core.Demos.Catalog.IndexOf("sj_system");if(i>=0)core.Demos.Enter(i);});
                     break;
                 default:
                     MakePanel("SKUNKJAM / SYSTEM","Adjust quality and experimental hand depth.");
