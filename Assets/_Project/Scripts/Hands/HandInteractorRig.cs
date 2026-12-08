@@ -47,6 +47,13 @@ namespace CardboardXR.Hands
         readonly AimHistory m_Aims = new(k_AimHistorySeconds);
         float m_LastSeen = float.NegativeInfinity;
         bool m_Pinched;
+        float m_PinchSince = -1f;
+        float m_LastTouch = -100f;
+        bool m_TouchLatched;
+        UnityEngine.UI.Button m_TouchCandidate;
+        float m_TouchSince;
+        Vector3 m_FilteredPoint;
+        bool m_FilterReady;
         // Whether this pinch took hold of something, rather than clicking.
         bool m_Grabbing;
         // Whether a demo claimed this pinch (PinchRouter.Handler), rather than it clicking.
@@ -81,7 +88,11 @@ namespace CardboardXR.Hands
             {
                 m_LastSeen = now;
                 var eyes = m_Gaze.transform;
-                var fingertips = m_Tracker.PinchPoint;
+                var raw = m_Tracker.PinchPoint;
+                if (!m_FilterReady) { m_FilteredPoint = raw; m_FilterReady = true; }
+                var speed = Vector3.Distance(raw, m_FilteredPoint) / Mathf.Max(0.001f, Time.unscaledDeltaTime);
+                m_FilteredPoint = Vector3.Lerp(m_FilteredPoint, raw, 1f - Mathf.Exp(-Time.unscaledDeltaTime * Mathf.Lerp(13f, 35f, Mathf.Clamp01(speed / 1.5f))));
+                var fingertips = m_FilteredPoint;
                 var line = new Ray(fingertips, fingertips - eyes.position);
                 m_Aims.Add(now, line);
                 if (!m_Pinched)
@@ -99,17 +110,66 @@ namespace CardboardXR.Hands
             {
                 EndPinch();
                 m_Aims.Clear();
+                m_FilterReady = false;
+                m_TouchCandidate = null;
+                m_TouchLatched = false;
+                m_PinchSince = -1f;
                 return;
             }
             if (tracked)
+            {
+                UpdateTouch(now);
                 UpdatePinch(now);
+            }
+            else { m_TouchCandidate = null; m_PinchSince = -1f; }
+        }
+
+        // Near touch uses the tracked index tip and the actual world-space UI geometry.
+        // Require a short dwell and withdrawal; never use a stale hand to activate.
+        void UpdateTouch(float now)
+        {
+            var j = m_Tracker.Joints;
+            if (m_Feed.IsPinching || m_Pinched || !m_Tracker.ShapeFits || m_Tracker.Presence < 0.65f ||
+                Vector3.Distance(j[8], j[5]) < 0.045f)
+            { m_TouchCandidate = null; return; }
+            var dir = (j[8] - j[6]).normalized;
+            if (dir.sqrMagnitude < 0.5f) return;
+            var ray = new Ray(j[8] - dir * 0.035f, dir);
+            var button = FindButton(ray, 0.065f);
+            if (button == null)
+            { m_TouchLatched = false; m_TouchCandidate = null; return; }
+            if (button != m_TouchCandidate)
+            { m_TouchCandidate = button; m_TouchSince = now; return; }
+            if (m_TouchLatched || now - m_TouchSince < 0.085f || now - m_LastTouch < 0.35f) return;
+            m_TouchLatched = true;
+            m_LastTouch = now;
+            button.onClick.Invoke();
+        }
+
+        static UnityEngine.UI.Button FindButton(Ray ray, float maxDistance)
+        {
+            UnityEngine.UI.Button best = null;
+            foreach (var canvas in GazeCanvas.Active)
+            {
+                if (!canvas.Raycast(ray, maxDistance, out var hit, out var distance)) continue;
+                var button = hit.GetComponentInParent<UnityEngine.UI.Button>();
+                if (button == null || !button.IsInteractable() || !button.isActiveAndEnabled) continue;
+                best = button; maxDistance = distance;
+            }
+            return best;
         }
 
         void UpdatePinch(float now)
         {
             var pinched = m_Feed.IsPinching;
-            if (pinched == m_Pinched)
-                return;
+            if (!pinched) m_PinchSince = -1f;
+            if (pinched == m_Pinched) return;
+            if (pinched)
+            {
+                if (m_PinchSince < 0f) m_PinchSince = now;
+                if (now - m_PinchSince < 0.065f) return;
+                if (now - m_LastTouch < 0.35f) return;
+            }
             if (!pinched)
             {
                 // EndPinch clears the state itself, and has to see the pinch still on to record the
@@ -131,7 +191,23 @@ namespace CardboardXR.Hands
 
             // PinchRouter decides what the pinch does. Grabbing is the interactor's own: XRI reads it from
             // this as its select, just after this runs.
-            var route = PinchRouter.Begin(PinchSource.Hand, m_Gaze, FindGrabbable() != null);
+            var aim = new Ray(m_HandPoint.position, m_HandPoint.forward);
+            var previous = m_Gaze.RayOverride;
+            PinchRoute route;
+            try
+            {
+                if (FindButton(aim, 5f) != null)
+                {
+                    m_Gaze.RayOverride = aim;
+                    m_Gaze.UpdateGaze();
+                }
+                route = PinchRouter.Begin(PinchSource.Hand, m_Gaze, FindGrabbable() != null);
+            }
+            finally
+            {
+                m_Gaze.RayOverride = previous;
+                m_Gaze.UpdateGaze();
+            }
             m_Grabbing = route == PinchRoute.Grab;
             m_Claimed = route == PinchRoute.Demo;
         }
