@@ -231,14 +231,28 @@ namespace ProjectBootstrap
             serializedBoundary.ApplyModifiedPropertiesWithoutUndo();
             BuildAnchors(origin, fusion, unlit);
             BuildHands(origin, fusion, poseSource, arCamera, passthrough, unlit);
-            ArrangeToolbar(panel, toolbar);
             var settings = BuildSettings(origin, fusion, panel);
+            toolbar[5] = ToolbarItem(panel, "HUD Mode", "settings", "Follow", settings.CycleMode);
+            toolbar[6] = ToolbarItem(panel, "Reach", "view_in_ar", "Far", settings.ToggleReach);
+            toolbar[7] = ToolbarItem(panel, "View", "visibility", "Stable", passthrough.CyclePresentation);
+            var hudOptions = new SerializedObject(settings);
+            hudOptions.FindProperty("m_ModeButton").objectReferenceValue = toolbar[5];
+            hudOptions.FindProperty("m_ReachButton").objectReferenceValue = toolbar[6];
+            hudOptions.ApplyModifiedPropertiesWithoutUndo();
+            var viewOptions = new SerializedObject(passthrough);
+            viewOptions.FindProperty("m_PresentationButton").objectReferenceValue = toolbar[7];
+            viewOptions.ApplyModifiedPropertiesWithoutUndo();
+            ArrangeToolbar(panel, toolbar);
             BuildLibrary(panel, demos, settings, toolbar[0], catalog);
             BuildArDebugView(origin, rig, fusion, boundary, arCamera, arViewOnly);
             BuildPassthrough(passthrough, fusion, rig, arCamera, passthroughToggle, passthroughShader);
             BuildLighting(origin, fusion, passthrough, arCamera);
             BuildDemos(demosObject, demos, catalog, fusion, rig, passthrough, boundary, origin, settings);
 
+            var runtime = demosObject.AddComponent<SkunkJamRuntime>();
+            var mask = AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Shaders/DepthMask.shader");
+            if (mask != null)
+                runtime.HandMask = SaveAsset(new Material(mask) { name = "SkunkJam Hand Occlusion" }, $"{GeneratedFolder}/SkunkJamHandMask.mat");
             EditorSceneManager.SaveScene(scene, CoreScene);
             return catalog;
         }
@@ -790,7 +804,7 @@ namespace ProjectBootstrap
 
             // The view switch isn't here: it's on the screen itself, in the settings menu, since it's
             // pressed with the phone in hand where this panel can't be reached.
-            var items = new M3Button[5];
+            var items = new M3Button[8];
             // Apps shows the app library above the panel (BuildLibrary), the way to the lobby and
             // between demos.
             var library = demos.gameObject.AddComponent<AppLibrary>();
@@ -872,9 +886,9 @@ namespace ProjectBootstrap
         static void ArrangeToolbar(RectTransform panel, M3Button[] items)
         {
             // Apps | Recenter, Scan Room | 6DoF, Passthrough.
-            var order = new[] { items[0], items[1], items[4], items[2], items[3] };
-            var groups = new[] { 0, 1, 1, 2, 2 };
-            var dividers = new Image[3];
+            var order = new[] { items[0], items[1], items[4], items[2], items[3], items[5], items[6], items[7] };
+            var groups = new[] { 0, 1, 1, 2, 2, 3, 3, 3 };
+            var dividers = new Image[4];
             for (var g = 1; g < dividers.Length; g++)
             {
                 dividers[g] = M3.Surface($"Divider {g}", panel, Vector2.zero, new Vector2(1f, M3Toolbar.k_DividerHeight),
