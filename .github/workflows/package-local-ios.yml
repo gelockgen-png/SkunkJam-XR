@@ -65,6 +65,8 @@ jobs:
           for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
             /usr/libexec/PlistBuddy -c "Set :$key true" "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$key bool true" "$APP/Info.plist"
           done
+          # iOS requests local network permission when the receiver pairs with a laptop.
+          /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription Connect to your laptop for private screen and audio mirroring." "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Connect to your laptop for private screen and audio mirroring." "$APP/Info.plist"
           # The V0.0.1 installer rejected the single-slice fat UnityRuntime binary.
           # Reproduce the thin ARM64 representation used in the working sideload package.
           RUNTIME="$APP/Frameworks/UnityRuntime.framework/UnityRuntime"
