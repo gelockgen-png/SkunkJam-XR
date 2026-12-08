@@ -55,6 +55,47 @@ namespace CardboardXR.Stereo
         Texture2D m_MarkerTexture;
         GameObject m_Compositor;
         LensDistortion m_Lens;
+        public float ViewMagnification {get;private set;}=1f;
+        // Fit the render projection to the measured camera frustum, not the camera quad.
+        // Both real and virtual geometry therefore receive the same magnification.
+        public void FitCameraView(bool fill, Vector2 center, Vector2 size)
+        {
+            ViewMagnification=1f;
+            if(m_Lens==null)return;
+            if(m_Mono)
+            {
+                var camera=m_EyeCameras[0];
+                if(camera==null)return;
+                camera.ResetProjectionMatrix();
+                if(!fill||size.x<=.01f||size.y<=.01f)return;
+                var p=camera.projectionMatrix;
+                float scale=RequiredMagnification(p, size);
+                camera.projectionMatrix=CameraProjection(p,center,scale);
+                ViewMagnification=scale;
+                return;
+            }
+            if(fill&&size.x>.01f&&size.y>.01f)
+                for(int i=0;i<2;i++)
+                    ViewMagnification=Mathf.Max(ViewMagnification,RequiredMagnification(m_Lens.GetProjectionMatrix((Eye)i,m_NearClip,m_FarClip),size));
+            for(int i=0;i<2;i++)
+            {
+                var camera=m_EyeCameras[i];if(camera==null)continue;
+                var p=m_Lens.GetProjectionMatrix((Eye)i,m_NearClip,m_FarClip);
+                camera.projectionMatrix=fill&&size.x>.01f&&size.y>.01f?CameraProjection(p,center,ViewMagnification):p;
+            }
+        }
+        public static float RequiredMagnification(Matrix4x4 p, Vector2 size)
+        {
+            float x=2f*(1f+Mathf.Abs(p.m02))/(Mathf.Abs(p.m00)*size.x);
+            float y=2f*(1f+Mathf.Abs(p.m12))/(Mathf.Abs(p.m11)*size.y);
+            return Mathf.Max(1f,x,y)*1.015f;
+        }
+        public static Matrix4x4 CameraProjection(Matrix4x4 p,Vector2 center,float magnification)
+        {
+            p.m00*=magnification;p.m11*=magnification;
+            p.m02+=center.x*p.m00;p.m12+=center.y*p.m11;
+            return p;
+        }
 
         // Whether the scene is drawn once to the whole screen, instead of once per eye through the
         // viewer's lenses.
@@ -250,7 +291,7 @@ namespace CardboardXR.Stereo
             for (var i = 0; i < 2; i++)
             {
                 if (m_EyeCameras[i] != null)
-                    m_EyeCameras[i].transform.localPosition = m_MonoEyes ? together : m_EyeOffsets[i];
+                    m_EyeCameras[i].transform.localPosition = m_MonoEyes ? Vector3.zero : m_EyeOffsets[i];
             }
         }
 
