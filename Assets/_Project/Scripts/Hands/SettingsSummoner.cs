@@ -183,7 +183,7 @@ namespace CardboardXR.Hands
                 Debug.Log("[Settings] Opened");
                 OpenChanged?.Invoke(true);
             }
-            ShowButton(false);
+            m_GearUntil=-100f;ShowButton(false);
             m_Palm.Reset();
             // Recall is explicit: opening the dock must not summon an app panel on top of it.
         }
