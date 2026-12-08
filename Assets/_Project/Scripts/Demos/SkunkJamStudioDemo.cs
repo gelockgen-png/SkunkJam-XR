@@ -29,7 +29,7 @@ namespace CardboardXR.Demos
         VideoPlayer player;
         RenderTexture videoTexture;
         Material screenMaterial;
-        readonly List<Material> roomMaterials=new();
+        static readonly List<Material> roomMaterials=new();
         float volume=0.65f;
         string cinemaMessage="Select a video";
         TouchScreenKeyboard keyboard;
@@ -38,7 +38,11 @@ namespace CardboardXR.Demos
         bool follow, playing, roomSaved, returnToPass;
         float nextStatus;
         Vector3 screenOffset;
-        readonly List<Surface> surfaces=new();
+        static readonly List<Surface> surfaces=new();
+        public static void InvalidateRoomPreview()
+        {
+            surfaces.Clear();foreach(var material in roomMaterials)if(material!=null)Destroy(material);roomMaterials.Clear();
+        }
         [Serializable] class Surface { public Vector3 position,size; public Quaternion rotation; }
         [Serializable] class Layout { public List<Surface> surfaces=new(); }
         bool nativeScanning;
@@ -65,8 +69,8 @@ namespace CardboardXR.Demos
                     if(EnvironmentRoot!=null)EnvironmentRoot.position=core.Head.position+new Vector3(0,-1.35f,1.5f);
                     Add("Change view",0,0,NextArenaView); Add("Passthrough",1,0,ExitArena); break;
                 case StudioMode.Room:
-                    mapRoot=new GameObject("Room surface previews").transform;
-                    mapRoot.SetParent(transform,false);
+                    mapRoot=SkunkJamWorkspace.Instance!=null?SkunkJamWorkspace.Instance.GetRoomRoot():new GameObject("Room surface previews").transform;
+                    if(SkunkJamWorkspace.Instance==null)mapRoot.SetParent(transform,false);
                     MakePanel("SKUNKJAM / ROOM","Scan surfaces while stationary. Keep camera view visible.");
                     Add("Scan",0,0,()=>{core.Boundary.ScanRoom();Message("Scanning surfaces...");});
                     Add("Capture",1,0,Capture);
@@ -86,7 +90,7 @@ namespace CardboardXR.Demos
                     Add("Next movie",0,2,()=>SkunkJamWorkspace.Instance?.NextSelectedFile());
                     Add("Movie mode",1,2,()=>SkunkJamWorkspace.Instance?.ToggleCinema());
                     Add("Big screen",0,3,()=>SkunkJamWorkspace.Instance?.FocusSelected());
-                    Add("Close displays",1,3,()=>SkunkJamWorkspace.Instance?.CloseAll());
+                    Add("Hide controls",1,3,()=>{SkunkJamWorkspace.Instance?.ToggleBars();M3Fade.Hide(panel.gameObject);});
                     break;
                 default:
                     MakePanel("SKUNKJAM / SYSTEM","Camera recovery and display controls.");
@@ -98,7 +102,7 @@ namespace CardboardXR.Demos
                     break;
             }
             Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
-            Add("Recall panel",1,4,PlacePanel);
+            Add(Mode==StudioMode.Cinema?"Close displays":"Recall panel",1,4,()=>{if(Mode==StudioMode.Cinema)SkunkJamWorkspace.Instance?.CloseAll();else PlacePanel();});
             PlacePanel();
         }
         void MakePanel(string title,string subtitle)
@@ -118,7 +122,7 @@ namespace CardboardXR.Demos
             var direction=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);
             return direction.sqrMagnitude<0.001f?Quaternion.identity:Quaternion.LookRotation(direction.normalized,Vector3.up);
         }
-        void RecallPanel(){if(panel!=null)PlacePanel();}
+        void RecallPanel(){if(panel!=null){PlacePanel();M3Fade.Show(panel.gameObject);}}
         float panelZoom=-1f,offscreenSince=-1f;
         void FitPanel()
         {
@@ -402,7 +406,7 @@ namespace CardboardXR.Demos
             if(core==null)return;
             if(nativeScanning)return;
             FitPanel();
-            if(panel!=null)
+            if(panel!=null&&M3Fade.IsShown(panel.gameObject))
             {
                 var direction=panel.position-core.Head.position;
                 bool outside=direction.sqrMagnitude<.04f||Vector3.Angle(core.Head.forward,direction)>27f/Mathf.Max(1f,core.Rig.ViewMagnification);
@@ -448,8 +452,7 @@ namespace CardboardXR.Demos
             if(player!=null)player.Stop();
             if(videoTexture!=null){videoTexture.Release();Destroy(videoTexture);}
             if(screenMaterial!=null)Destroy(screenMaterial);
-            foreach(var material in roomMaterials)if(material!=null)Destroy(material);
-            roomMaterials.Clear();
+            if(Mode==StudioMode.Room&&SkunkJamWorkspace.Instance==null)InvalidateRoomPreview();
             core=null;
         }
     }
