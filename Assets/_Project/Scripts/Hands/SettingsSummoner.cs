@@ -242,13 +242,13 @@ namespace CardboardXR.Hands
             // Fit both the dock and the library together. The hidden library must never
             // push the dock below the visible lens area.
             float scale=M3Theme.DpToMeters(1f,distance)*.72f/zoom;
-            if(library)
+            if(m_Above!=null)
             {
                 float total=m_Panel.rect.height+m_Above.rect.height+112f;
                 scale=Mathf.Min(scale,distance*.49f/Mathf.Max(1f,total*zoom));
                 scale=Mathf.Min(scale,distance*.86f/Mathf.Max(1f,m_Above.rect.width*zoom));
             }
-            if(!m_StayCaptured||library!=m_LastLibrary||m_Mode!=HudMode.Stay&&Mathf.Abs(scale-m_LastScale)>0.0002f)
+            if(!m_StayCaptured||m_Mode!=HudMode.Stay&&Mathf.Abs(scale-m_LastScale)>0.0002f)
             {
                 m_LastScale=scale;
                 m_Panel.GetComponent<M3Fade>().SetBaseScale(Vector3.one*scale);
@@ -257,7 +257,7 @@ namespace CardboardXR.Hands
             if(m_Mode==HudMode.Locked)rotation=m_Fusion.transform.rotation;
             else if(m_Mode==HudMode.Stay)rotation=m_SummonedRotation;
             else rotation=Quaternion.Euler(m_Fusion.transform.rotation.eulerAngles.x,m_PanelYaw,0);
-            float dockY=library?-(m_Above.rect.height*.5f+m_Panel.rect.height*.5f+20f)*scale*.55f:-.065f*distance/zoom;
+            float dockY=m_Above!=null?-(m_Above.rect.height*.5f+m_Panel.rect.height*.5f+20f)*scale*.55f:-.065f*distance/zoom;
             float libraryY=library?dockY+(m_Panel.rect.height*.5f+m_Above.rect.height*.5f+20f)*scale:0f;
             if(m_Mode!=HudMode.Stay||!m_StayCaptured)
             {
@@ -300,7 +300,7 @@ namespace CardboardXR.Hands
             if (!IsOpen)
                 return;
             if(HandInteractorRig.Interacting)return;
-            if (m_Mode == HudMode.Stay) { if(m_Above!=null&&M3Fade.IsShown(m_Above.gameObject)!=m_LastLibrary)PlacePanel(); return; }
+            if (m_Mode == HudMode.Stay) return;
             if (m_Mode == HudMode.Locked)
             {
                 m_Center = m_Fusion.transform.position;
