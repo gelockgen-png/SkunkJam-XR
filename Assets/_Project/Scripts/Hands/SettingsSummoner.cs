@@ -62,6 +62,35 @@ namespace CardboardXR.Hands
         [Tooltip("Optional: shown at eye level above the panel, as part of it (the app library).")]
         [SerializeField] RectTransform m_Above;
 
+        [SerializeField] M3Button m_ModeButton;
+        [SerializeField] M3Button m_ReachButton;
+        public enum HudMode { Follow, Stay, Locked }
+        HudMode m_Mode;
+        bool m_Reach;
+        public void CycleMode()
+        {
+            m_Mode = (HudMode)(((int)m_Mode + 1) % 3);
+            PlayerPrefs.SetInt("SkunkJam.HudMode", (int)m_Mode);
+            m_Center = m_Fusion.transform.position;
+            m_PanelYaw = HeadYaw();
+            m_CenterVelocity = Vector3.zero;
+            m_YawSpeed = 0;
+            m_Following = false;
+            PlacePanel();
+            UpdateModeLabels();
+        }
+        public void ToggleReach()
+        {
+            m_Reach = !m_Reach;
+            PlayerPrefs.SetInt("SkunkJam.Reach", m_Reach ? 1 : 0);
+            PlacePanel();
+            UpdateModeLabels();
+        }
+        void UpdateModeLabels()
+        {
+            if (m_ModeButton != null) m_ModeButton.Text = m_Mode.ToString();
+            if (m_ReachButton != null) m_ReachButton.Text = m_Reach ? "Near" : "Far";
+        }
         static SettingsSummoner s_Instance;
 
         readonly PalmFacingState m_Palm = new();
@@ -93,6 +122,9 @@ namespace CardboardXR.Hands
         void Awake()
         {
             s_Instance = this;
+            m_Mode = (HudMode)Mathf.Clamp(PlayerPrefs.GetInt("SkunkJam.HudMode", 0), 0, 2);
+            m_Reach = PlayerPrefs.GetInt("SkunkJam.Reach", 0) != 0;
+            UpdateModeLabels();
             m_Panel.gameObject.SetActive(false);
             m_Button.gameObject.SetActive(false);
         }
@@ -164,7 +196,7 @@ namespace CardboardXR.Hands
         float DeadZone()
         {
             var halfWidth = m_Panel.rect.width / 2f * m_Panel.lossyScale.x;
-            return Mathf.Atan2(halfWidth, M3Theme.k_OverlayDistance) * Mathf.Rad2Deg + k_FollowMargin;
+            return Mathf.Atan2(halfWidth, m_Reach ? 0.62f : M3Theme.k_OverlayDistance) * Mathf.Rad2Deg + k_FollowMargin;
         }
 
         // Where the panel's heading should be next: unchanged while the head is within the dead zone,
@@ -186,7 +218,19 @@ namespace CardboardXR.Hands
         }
 
         // M3Theme.k_OverlayDistance from the head along the panel's heading, a little below eye level, facing it.
-        void PlacePanel() => Place(m_Panel, m_Above, m_Center, m_PanelYaw);
+        void PlacePanel()
+        {
+            var distance = m_Reach ? 0.62f : M3Theme.k_OverlayDistance;
+            m_Panel.GetComponent<M3Canvas>().SetDistance(distance);
+            Place(m_Panel, m_Above, m_Center, m_PanelYaw);
+            if (m_Reach)
+            {
+                var ratio = distance / M3Theme.k_OverlayDistance;
+                var aboveWorld = m_Above != null ? m_Above.position : Vector3.zero;
+                m_Panel.position = m_Center + (m_Panel.position - m_Center) * ratio;
+                if (m_Above != null) m_Above.position = m_Center + (aboveWorld - m_Center) * ratio;
+            }
+        }
 
         // How far below the line of sight the panel goes, in degrees, for a panel and the one above it
         // of these heights in dp: k_MinPanelDrop, or enough that they clear each other by k_PanelGap.
@@ -213,6 +257,14 @@ namespace CardboardXR.Hands
         {
             if (!IsOpen)
                 return;
+            if (m_Mode == HudMode.Stay) return;
+            if (m_Mode == HudMode.Locked)
+            {
+                m_Center = m_Fusion.transform.position;
+                m_PanelYaw = HeadYaw();
+                PlacePanel();
+                return;
+            }
             var deltaTime = Time.unscaledDeltaTime;
             m_PanelYaw = FollowYaw(m_PanelYaw, HeadYaw(), DeadZone(), ref m_Following, ref m_YawSpeed, deltaTime);
             m_Center = Vector3.SmoothDamp(m_Center, m_Fusion.transform.position, ref m_CenterVelocity, k_PositionSmoothTime,
