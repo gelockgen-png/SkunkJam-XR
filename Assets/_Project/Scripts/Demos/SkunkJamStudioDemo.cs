@@ -399,7 +399,7 @@ namespace CardboardXR.Demos
             if(Mode==StudioMode.Cinema && player!=null && player.isPrepared && Time.unscaledTime>=nextStatus)
             {
                 nextStatus=Time.unscaledTime+.5f;
-                if(status!=null)status.text=$"{(player.isPlaying?\"Playing\":\"Paused\")}  •  {TimeSpan.FromSeconds(Math.Max(0,player.time)):mm\\:ss}  •  {volume:P0} volume";
+                if(status!=null){int elapsed=(int)Math.Max(0,player.time);string state=player.isPlaying?"Playing":"Paused";status.text=$"{state}  •  {elapsed/60:00}:{elapsed%60:00}  •  {volume:P0} volume";}
             }
             if(Mode==StudioMode.Settings && Time.unscaledTime>=nextStatus)
             {
