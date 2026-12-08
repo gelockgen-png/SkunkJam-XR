@@ -284,6 +284,12 @@ namespace ProjectBootstrap
             demosObject.AddComponent<SkunkJamRuntime>();
             var workspace=demosObject.AddComponent<SkunkJamWorkspace>();
             workspace.VideoMaterial=CreateMaterial("SkunkJam Workspace Video",unlit,Color.white,null);
+            var measured=demosObject.AddComponent<SkunkJamMeasuredDepth>();
+            measured.CameraManager=arCamera.GetComponent<ARCameraManager>();
+            measured.OcclusionManager=arCamera.GetComponent<AROcclusionManager>();
+            var depthShader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Shaders/DepthMask.shader");
+            if(depthShader!=null&&!ShaderUtil.ShaderHasError(depthShader))
+                measured.DepthMaterial=SaveAsset(new Material(depthShader){name="Measured depth only"},$"{GeneratedFolder}/SkunkJamMeasuredDepth.mat");
             EditorSceneManager.SaveScene(scene, CoreScene);
             return catalog;
         }
