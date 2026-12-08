@@ -99,6 +99,7 @@ namespace CardboardXR.Demos
                     Add("Recenter",0,1,core.Fusion.Recenter);Add("Passthrough",1,1,core.Passthrough.Toggle);
                     Add("Test optical lens",0,2,core.Passthrough.CycleLens);
                     Add("Recall displays",1,2,()=>SkunkJamWorkspace.Instance?.RecallAll());
+                    Add("Test LiDAR depth",0,3,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
                     break;
             }
             Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
