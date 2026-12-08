@@ -9,7 +9,8 @@
         "CardboardXR.UI",
         "Unity.TextMeshPro",
         "Unity.XR.ARFoundation",
-        "Unity.XR.ARSubsystems"
+        "Unity.XR.ARSubsystems",
+        "Unity.Collections"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
