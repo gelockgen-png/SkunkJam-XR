@@ -87,9 +87,9 @@ namespace CardboardXR.Demos
                     Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     Add("Next display",0,1,()=>SkunkJamWorkspace.Instance?.NextSelected());
                     Add("Play / pause",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
-                    Add("Next movie",0,2,()=>SkunkJamWorkspace.Instance?.NextSelectedFile());
+                    Add("Laptop mirror",0,2,()=>{SkunkJamWorkspace.Instance?.MirrorSelected();M3Fade.Hide(panel.gameObject);});
                     Add("Movie mode",1,2,()=>SkunkJamWorkspace.Instance?.ToggleCinema());
-                    Add("Big screen",0,3,()=>SkunkJamWorkspace.Instance?.FocusSelected());
+                    Add("Screen curve",0,3,()=>SkunkJamWorkspace.Instance?.CurveSelected());
                     Add("Hide controls",1,3,()=>{SkunkJamWorkspace.Instance?.ToggleBars();M3Fade.Hide(panel.gameObject);});
                     break;
                 default:
