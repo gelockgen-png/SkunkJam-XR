@@ -93,6 +93,11 @@ namespace ProjectBootstrap
                 if(importer==null||!importer.GetCompatibleWithPlatform(BuildTarget.iOS))
                     throw new System.InvalidOperationException("iOS plugin not configured: "+plugin);
             }
+            var cameraShader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Shaders/Passthrough.shader");
+            if(cameraShader==null||ShaderUtil.ShaderHasError(cameraShader))
+                throw new System.InvalidOperationException("Passthrough shader has import errors. Export blocked.");
+            if(UnityEngine.Object.FindFirstObjectByType<SkunkJamWorkspace>()==null)
+                throw new System.InvalidOperationException("Missing persistent workspace.");
             if(UnityEngine.Object.FindFirstObjectByType<SkunkJamRuntime>()==null)
                 throw new System.InvalidOperationException("Missing runtime in Core.");
             Debug.Log("[SkunkJam] BUILD GATE PASSED: "+scenes.Length+" scenes, native plugins and Core runtime.");
@@ -260,7 +265,7 @@ namespace ProjectBootstrap
             var settings = BuildSettings(origin, fusion, panel);
             toolbar[5] = ToolbarItem(panel, "HUD Mode", "settings", "Follow", settings.CycleMode);
             toolbar[6] = ToolbarItem(panel, "Reach", "view_in_ar", "Far", settings.ToggleReach);
-            toolbar[7] = ToolbarItem(panel, "View", "visibility", "Stable", passthrough.CyclePresentation);
+            toolbar[7] = ToolbarItem(panel, "View", "visibility", "Fill", passthrough.CyclePresentation);
             var hudOptions = new SerializedObject(settings);
             hudOptions.FindProperty("m_ModeButton").objectReferenceValue = toolbar[5];
             hudOptions.FindProperty("m_ReachButton").objectReferenceValue = toolbar[6];
@@ -861,7 +866,7 @@ namespace ProjectBootstrap
             M3.IconButton("Gear", button, "settings", M3Button.Variant.Filled, Vector2.zero, null, 48f);
             // Orbiter distance under the panel.
             var close = M3.IconButton("Close", panel, "close", M3Button.Variant.Tonal,
-                new Vector2(0f, -(k_ToolbarHeight / 2f + 20f + M3Theme.k_Target / 2f)), summoner.Close);
+                new Vector2(0f, -(k_ToolbarHeight / 2f + 8f + M3Theme.k_Target / 2f)), summoner.Close);
             close.Button.navigation = new Navigation { mode = Navigation.Mode.None };
 
             var serialized = new SerializedObject(summoner);
