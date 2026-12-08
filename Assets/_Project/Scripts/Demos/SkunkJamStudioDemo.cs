@@ -81,10 +81,12 @@ namespace CardboardXR.Demos
                     MakePanel("SKUNKJAM / WORKSPACE","Independent spatial video windows. MP4 / MOV / direct HTTPS.");
                     Add("New display",0,0,()=>{var w=SkunkJamWorkspace.Instance;if(w==null||!w.OpenWindow())Message("Tracking required, or 3-display limit reached.");else Message(w.Summary);});
                     Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
-                    Add("Close displays",0,1,()=>SkunkJamWorkspace.Instance?.CloseAll());
-                    Add("Passthrough",1,1,core.Passthrough.Toggle);
-                    Add("Open room scan",0,2,()=>{int i=core.Demos.Catalog.IndexOf("sj_room");if(i>=0)core.Demos.Enter(i);});
-                    Add("System",1,2,()=>{int i=core.Demos.Catalog.IndexOf("sj_system");if(i>=0)core.Demos.Enter(i);});
+                    Add("Next display",0,1,()=>SkunkJamWorkspace.Instance?.NextSelected());
+                    Add("Play / pause",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
+                    Add("Next movie",0,2,()=>SkunkJamWorkspace.Instance?.NextSelectedFile());
+                    Add("Movie mode",1,2,()=>SkunkJamWorkspace.Instance?.ToggleCinema());
+                    Add("Big screen",0,3,()=>SkunkJamWorkspace.Instance?.FocusSelected());
+                    Add("Close displays",1,3,()=>SkunkJamWorkspace.Instance?.CloseAll());
                     break;
                 default:
                     MakePanel("SKUNKJAM / SYSTEM","Camera recovery and display controls.");
