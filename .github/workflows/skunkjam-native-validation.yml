@@ -1,0 +1,24 @@
+name: SkunkJam native validation
+on:
+  push:
+    branches: [skunkjam-v002-rework]
+    paths:
+      - 'Assets/Plugins/iOS/**'
+      - '.github/workflows/skunkjam-native-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Typecheck against Apple iPhone SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang++ -target arm64-apple-ios16.0 -isysroot "$SDK" -fobjc-arc -fsyntax-only Assets/Plugins/iOS/SkunkJamARCapabilities.mm Assets/Plugins/iOS/SkunkJamThermal.mm
+          xcrun --sdk iphoneos swiftc -swift-version 5 -target arm64-apple-ios16.0 -sdk "$SDK" -typecheck Assets/Plugins/iOS/SkunkJamRoomPlan.swift
