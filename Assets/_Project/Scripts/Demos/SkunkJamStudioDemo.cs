@@ -45,6 +45,7 @@ namespace CardboardXR.Demos
             {
                 case StudioMode.Arena:
                     MakePanel("SKUNKJAM / ARENA","Seated environment preview. No real-world movement.");
+                    if(EnvironmentRoot!=null)EnvironmentRoot.position=core.Head.position+new Vector3(0,-1.35f,1.5f);
                     Add("Change view",0,0,NextArenaView); Add("Passthrough",1,0,ExitArena); break;
                 case StudioMode.Room:
                     mapRoot=new GameObject("Room surface previews").transform;
@@ -55,13 +56,14 @@ namespace CardboardXR.Demos
                     Add("Save preview",0,1,Save);
                     Add("Load preview",1,1,Load);
                     Add("Clear",0,2,ClearMap);
+                    Add("Estimate box",1,2,EstimateBox);
                     break;
                 case StudioMode.Cinema:
                     MakePanel("SKUNKJAM / CINEMA","Local MP4 or direct HTTPS video. Remove viewer for URL input.");
                     CreateCinema(); RefreshVideos();
                     Add("Play / pause",0,0,TogglePlay);Add("Next video",1,0,NextVideo);
                     Add("Screen size",0,1,ResizeScreen);Add("Stay / follow",1,1,()=>{follow=!follow;Message(follow?"Screen follows":"Screen stays");});
-                    Add("Video URL",0,2,EnterURL);Add("YouTube ↗",1,2,OpenYouTube);
+                    Add("Video URL",0,2,EnterURL);Add("YouTube (web)",1,2,OpenYouTube);
                     Add("Passthrough",0,3,()=>core.Passthrough.Toggle());Add("Reposition",1,3,PlaceScreen);
                     break;
                 default:
@@ -136,6 +138,34 @@ namespace CardboardXR.Demos
                 surfaces.Add(s);DrawSurface(s);
             }
             Message(surfaces.Count+" surface previews. Not obstacle detection.");
+        }
+        // Explicit user-selected approximation of a detected horizontal furniture top.
+        // This is a visualization, never a safety boundary.
+        void EstimateBox()
+        {
+            if(!core.Fusion.IsArTracking || !core.Boundary.HasFloor)
+            { Message("Find the floor and capture surfaces first."); return; }
+            if(surfaces.Count==0){Message("Capture some surfaces first.");return;}
+            Surface best=null;float nearest=3f;
+            foreach(var s in surfaces)
+            {
+                if(s.size.y>0.04f)continue;
+                var rot=mapRoot.rotation*s.rotation;
+                if(Vector3.Dot(rot*Vector3.up,Vector3.up)<0.9f)continue;
+                var w=mapRoot.TransformPoint(s.position);
+                float h=w.y+1.6f;
+                if(h<0.2f||h>1.4f)continue;
+                var d=w-core.Head.position;
+                if(d.sqrMagnitude<0.01f || Vector3.Dot(d.normalized,core.Head.forward)<0.55f)continue;
+                if(d.magnitude<nearest){nearest=d.magnitude;best=s;}
+            }
+            if(best==null){Message("Look toward a detected tabletop; no suitable top found.");return;}
+            if(surfaces.Count>=64){Message("Preview limit reached.");return;}
+            var top=mapRoot.TransformPoint(best.position);
+            float height=Mathf.Clamp(top.y+1.6f,0.2f,1.4f);
+            var box=new Surface{position=mapRoot.InverseTransformPoint(top-Vector3.up*height*0.5f),
+                rotation=best.rotation,size=new Vector3(best.size.x,height,best.size.z)};
+            surfaces.Add(box);DrawSurface(box);Message("Estimated box added. Verify against the real object.");
         }
         void DrawSurface(Surface s)
         {
