@@ -101,7 +101,7 @@ namespace CardboardXR.Hands
         readonly PalmFacingState m_Palm = new();
         readonly OneEuroFilter m_ButtonFilter = new(2f, 2f);
         bool m_ButtonShown;
-        float m_GearUntil=-100f;
+        float m_GearUntil=-100f, m_PalmSince=-1f, m_LastPalm=-100f;
         bool m_LastLibrary;
         Vector3 m_StayPosition;
         Quaternion m_StayRotation;
@@ -155,6 +155,13 @@ namespace CardboardXR.Hands
 
         // Called by PinchRouter for each pinch, before anything else: true if the gear was showing, in which case
         // the pinch opened the panel and should do nothing more.
+        public static bool TryConsumeHandPinch(Vector3 point)
+        {
+            var s=s_Instance;float now=Time.unscaledTime;
+            if(s==null||s.IsOpen||!s.m_ButtonShown||s.m_PalmSince<0||now-s.m_PalmSince<.20f||now-s.m_LastPalm>.18f||!s.m_Tracker.IsTracking)return false;
+            if(Vector3.Distance(s.m_Button.position,point)>.075f)return false;
+            s.Open();return true;
+        }
         public static bool TryConsumePinch()
         {
             if (s_Instance == null || !s_Instance.m_ButtonShown)
@@ -344,7 +351,11 @@ namespace CardboardXR.Hands
             }
 
             if(seen&&facing>PalmFacingState.k_Hide&&!IsOpen)
-                m_GearUntil=Time.unscaledTime+1.25f;
+            {
+                if(m_PalmSince<0)m_PalmSince=Time.unscaledTime;
+                m_LastPalm=Time.unscaledTime;m_GearUntil=Time.unscaledTime+1.25f;
+            }
+            else if(Time.unscaledTime-m_LastPalm>.18f)m_PalmSince=-1f;
             bool visible=!IsOpen&&Time.unscaledTime<m_GearUntil;
             if(visible!=m_ButtonShown)ShowButton(visible);
             if(visible&&seen)PlaceButton(place);
