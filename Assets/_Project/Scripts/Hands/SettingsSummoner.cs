@@ -1,4 +1,5 @@
 using CardboardXR.Stereo;
+using CardboardXR.Interaction;
 using CardboardXR.UI;
 using UnityEngine;
 
@@ -73,14 +74,14 @@ namespace CardboardXR.Hands
         public void CycleMode()
         {
             m_Mode = (HudMode)(((int)m_Mode + 1) % 3);
-            PlayerPrefs.SetInt("SkunkJam.V004.HudMode", (int)m_Mode);
+            PlayerPrefs.SetInt("SkunkJam.V005.HudMode", (int)m_Mode);
             m_Center = m_Fusion.transform.position;
             m_SummonedRotation=m_Fusion.transform.rotation;
             m_PanelYaw = HeadYaw();
             m_CenterVelocity = Vector3.zero;
             m_YawSpeed = 0;
             m_Following = false;
-            PlacePanel();
+            m_StayCaptured=false;PlacePanel();
             UpdateModeLabels();
         }
         public void ToggleReach()
@@ -100,6 +101,11 @@ namespace CardboardXR.Hands
         readonly PalmFacingState m_Palm = new();
         readonly OneEuroFilter m_ButtonFilter = new(2f, 2f);
         bool m_ButtonShown;
+        float m_GearUntil=-100f;
+        bool m_LastLibrary;
+        Vector3 m_StayPosition;
+        Quaternion m_StayRotation;
+        bool m_StayCaptured;
 
         // The panel's heading around the user, in degrees, whether it's turning to catch up and how fast,
         // and where the head is taken to be, following it smoothly.
@@ -126,7 +132,7 @@ namespace CardboardXR.Hands
         void Awake()
         {
             s_Instance = this;
-            m_Mode = (HudMode)Mathf.Clamp(PlayerPrefs.GetInt("SkunkJam.V004.HudMode", 0), 0, 2);
+            m_Mode = (HudMode)Mathf.Clamp(PlayerPrefs.GetInt("SkunkJam.V005.HudMode", 1), 0, 2);
             m_Reach = PlayerPrefs.GetInt("SkunkJam.V004.Reach", 0) != 0;
             UpdateModeLabels();
             m_Panel.gameObject.SetActive(false);
@@ -167,7 +173,9 @@ namespace CardboardXR.Hands
             m_YawSpeed = 0f;
             m_Center = m_Fusion.transform.position;
             m_CenterVelocity = Vector3.zero;
+            m_StayCaptured=false;
             PlacePanel();
+            HandInteractorRig.Guard(.55f);
             var wasOpen = IsOpen;
             M3Fade.Show(m_Panel.gameObject);
             if (!wasOpen)
@@ -177,10 +185,11 @@ namespace CardboardXR.Hands
             }
             ShowButton(false);
             m_Palm.Reset();
-            Recalled?.Invoke();
+            // Recall is explicit: opening the dock must not summon an app panel on top of it.
         }
 
         // The panel's X button, and any move to another scene.
+        public void RecallCurrent(){Close();Recalled?.Invoke();HandInteractorRig.Guard(.55f);}
         public void Close()
         {
             if (!IsOpen)
@@ -229,7 +238,7 @@ namespace CardboardXR.Hands
             var distance=m_Reach?.62f:1.05f;
             var rig=m_Fusion.GetComponent<StereoRig>();
             float zoom=rig!=null?Mathf.Max(1f,rig.ViewMagnification):1f;
-            bool library=m_Above!=null&&m_Above.gameObject.activeSelf;
+            bool library=m_Above!=null&&M3Fade.IsShown(m_Above.gameObject);
             // Fit both the dock and the library together. The hidden library must never
             // push the dock below the visible lens area.
             float scale=M3Theme.DpToMeters(1f,distance)*.72f/zoom;
@@ -239,7 +248,7 @@ namespace CardboardXR.Hands
                 scale=Mathf.Min(scale,distance*.49f/Mathf.Max(1f,total*zoom));
                 scale=Mathf.Min(scale,distance*.86f/Mathf.Max(1f,m_Above.rect.width*zoom));
             }
-            if(Mathf.Abs(scale-m_LastScale)>0.000002f)
+            if(!m_StayCaptured||library!=m_LastLibrary||m_Mode!=HudMode.Stay&&Mathf.Abs(scale-m_LastScale)>0.0002f)
             {
                 m_LastScale=scale;
                 m_Panel.GetComponent<M3Fade>().SetBaseScale(Vector3.one*scale);
@@ -250,9 +259,19 @@ namespace CardboardXR.Hands
             else rotation=Quaternion.Euler(m_Fusion.transform.rotation.eulerAngles.x,m_PanelYaw,0);
             float dockY=library?-(m_Above.rect.height*.5f+m_Panel.rect.height*.5f+20f)*scale*.55f:-.065f*distance/zoom;
             float libraryY=library?dockY+(m_Panel.rect.height*.5f+m_Above.rect.height*.5f+20f)*scale:0f;
-            m_Panel.SetPositionAndRotation(m_Center+rotation*new Vector3(0,dockY,distance),rotation);
+            if(m_Mode!=HudMode.Stay||!m_StayCaptured)
+            {
+                m_Panel.SetPositionAndRotation(m_Center+rotation*new Vector3(0,dockY,distance),rotation);
+                m_StayPosition=m_Panel.position;m_StayRotation=m_Panel.rotation;m_StayCaptured=true;
+            }
+            else m_Panel.SetPositionAndRotation(m_StayPosition,m_StayRotation);
             if(m_Above!=null)
-                m_Above.SetPositionAndRotation(m_Center+rotation*new Vector3(0,libraryY,distance),rotation);
+            {
+                // Child coordinates are absolute local offsets, never compounded world transforms.
+                m_Above.localPosition=new Vector3(0,(m_Panel.rect.height+m_Above.rect.height)*.5f+20f,0);
+                m_Above.localRotation=Quaternion.identity;
+            }
+            m_LastLibrary=library;
         }
 
         // How far below the line of sight the panel goes, in degrees, for a panel and the one above it
@@ -280,7 +299,8 @@ namespace CardboardXR.Hands
         {
             if (!IsOpen)
                 return;
-            if (m_Mode == HudMode.Stay) { PlacePanel(); return; }
+            if(HandInteractorRig.Interacting)return;
+            if (m_Mode == HudMode.Stay) { if(m_Above!=null&&M3Fade.IsShown(m_Above.gameObject)!=m_LastLibrary)PlacePanel(); return; }
             if (m_Mode == HudMode.Locked)
             {
                 m_Center = m_Fusion.transform.position;
@@ -323,16 +343,11 @@ namespace CardboardXR.Hands
                 place = head.position + head.rotation * ray * k_ButtonDistance;
             }
 
-            // Not while the panel's open: it's already there.
-            if (m_Palm.Update(seen && !IsOpen, facing, Time.unscaledDeltaTime))
-            {
-                Debug.Log($"[Settings] Palm {(m_Palm.IsFacing ? "toward" : "away from")} the user " +
-                          $"(facing {facing:F2}, {(sixDof ? "hand tracking" : "pinch sensor")})");
-                ShowButton(m_Palm.IsFacing);
-            }
-
-            if (m_ButtonShown && seen)
-                PlaceButton(place);
+            if(seen&&facing>PalmFacingState.k_Hide&&!IsOpen)
+                m_GearUntil=Time.unscaledTime+1.25f;
+            bool visible=!IsOpen&&Time.unscaledTime<m_GearUntil;
+            if(visible!=m_ButtonShown)ShowButton(visible);
+            if(visible&&seen)PlaceButton(place);
         }
 
         // A palm held up to look at has its fingers above its wrist, so in an upright image (y down) the
