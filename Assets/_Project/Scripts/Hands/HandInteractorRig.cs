@@ -57,6 +57,14 @@ namespace CardboardXR.Hands
         int m_LastTouchTrackingResult=-1;
         Vector3 m_FilteredPoint;
         bool m_FilterReady;
+        UnityEngine.UI.Selectable m_Hover, m_PressedControl;
+        float m_HoverSince, m_ControlDown, m_BlockUntil;
+        bool m_Armed;
+        Ray m_LastAim;
+        int m_LastAimResult=-1;
+        public static float InteractionUntil {get;private set;}
+        public static bool Interacting=>Time.unscaledTime<InteractionUntil;
+        public static void Guard(float seconds=.45f){InteractionUntil=Mathf.Max(InteractionUntil,Time.unscaledTime+seconds);}
         // Whether this pinch took hold of something, rather than clicking.
         bool m_Grabbing;
         // Whether a demo claimed this pinch (PinchRouter.Handler), rather than it clicking.
@@ -117,14 +125,38 @@ namespace CardboardXR.Hands
                 m_TouchCandidate = null;
                 m_TouchLatched = false;
                 m_PinchSince = -1f;
+                m_Armed=false;m_PressedControl=null;m_Hover=null;m_LastAimResult=-1;
                 return;
             }
             if (tracked)
             {
+                UpdateHover(now);
                 UpdateTouch(now);
                 UpdatePinch(now);
             }
-            else { m_TouchCandidate = null; m_PinchSince = -1f; }
+            else { m_TouchCandidate = null; m_PinchSince = -1f; m_PressedControl=null;m_Armed=false;m_Hover=null; }
+        }
+
+        void UpdateHover(float now)
+        {
+            if(m_Tracker.ResultCount==m_LastAimResult)return;
+            m_LastAimResult=m_Tracker.ResultCount;
+            var joints=m_Tracker.Joints;
+            // Index-directed ray, independent of the headset's gaze.
+            var direction=(joints[8]-joints[5]).normalized;
+            if(direction.sqrMagnitude<.5f||m_Tracker.Presence<.65f){m_Hover=null;return;}
+            var raw=new Ray(joints[8],direction);
+            m_LastAim=m_LastAim.direction.sqrMagnitude<.5f?raw:new Ray(raw.origin,Vector3.Slerp(m_LastAim.direction,direction,.5f));
+            var previous=m_Gaze.RayOverride;
+            try
+            {
+                m_Gaze.RayOverride=m_LastAim;m_Gaze.UpdateGaze();
+                var target=m_Gaze.Target!=null?m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>():null;
+                if(target!=null&&(!target.IsInteractable()||!target.isActiveAndEnabled))target=null;
+                if(target!=m_Hover){m_Hover=target;m_HoverSince=now;}
+                if(target!=null)Guard(.22f);
+            }
+            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
         }
 
         // Near touch uses the tracked index tip and the actual world-space UI geometry.
@@ -134,7 +166,7 @@ namespace CardboardXR.Hands
             if(m_Tracker.ResultCount==m_LastTouchTrackingResult)return;
             m_LastTouchTrackingResult=m_Tracker.ResultCount;
             var j = m_Tracker.Joints;
-            if (m_Feed.IsPinching || m_Pinched || !m_Tracker.ShapeFits || m_Tracker.Presence < 0.65f ||
+            if (now<m_BlockUntil || !m_Armed || m_Feed.IsPinching || m_Pinched || !m_Tracker.ShapeFits || m_Tracker.Presence < 0.65f ||
                 Vector3.Distance(j[8], j[5]) < 0.045f)
             { m_TouchCandidate = null; m_TouchSamples=0; return; }
             var dir = (j[8] - j[6]).normalized;
@@ -142,13 +174,13 @@ namespace CardboardXR.Hands
             var ray = new Ray(j[8] - dir * 0.015f, dir);
             var button = FindButton(ray, 0.030f);
             if (button == null)
-            { m_TouchLatched = false; m_TouchCandidate = null; m_TouchSamples=0; return; }
+            { if(FindButton(ray,.060f)==null)m_TouchLatched = false; m_TouchCandidate = null; m_TouchSamples=0; return; }
             if (button != m_TouchCandidate)
             { m_TouchCandidate = button; m_TouchSince = now; m_TouchSamples=1; m_TouchResult=m_Tracker.ResultCount; return; }
             if(m_TouchResult!=m_Tracker.ResultCount){m_TouchSamples++;m_TouchResult=m_Tracker.ResultCount;}
-            if (m_TouchLatched || m_TouchSamples<2 || now - m_TouchSince < 0.065f || now - m_LastTouch < 0.35f) return;
+            if (m_TouchLatched || m_TouchSamples<2 || now - m_TouchSince < 0.10f || now - m_LastTouch < 0.50f) return;
             m_TouchLatched = true;
-            m_LastTouch = now;
+            m_LastTouch = now;m_BlockUntil=now+.50f;Guard(.50f);
             // Use the same UI pointer event path as an ordinary gaze click, including state feedback.
             var previous=m_Gaze.RayOverride;
             try
@@ -175,55 +207,52 @@ namespace CardboardXR.Hands
 
         void UpdatePinch(float now)
         {
-            var pinched = m_Feed.IsPinching;
-            if (!pinched) m_PinchSince = -1f;
-            if (pinched == m_Pinched) return;
-            if (pinched)
+            bool pinched=m_Feed.IsPinching;
+            if(!pinched)
             {
-                if (m_PinchSince < 0f) m_PinchSince = now;
-                if (now - m_PinchSince < 0.065f) return;
-                if (now - m_LastTouch < 0.35f) return;
-            }
-            if (!pinched)
-            {
-                // EndPinch clears the state itself, and has to see the pinch still on to record the
-                // frame it ended on: that frame is what XRI reads as the select completing, and
-                // without it a held object stays held until the interactor is turned off.
-                EndPinch();
+                m_PinchSince=-1f;
+                if(m_Pinched)
+                {
+                    var control=m_PressedControl;m_PressedControl=null;
+                    if(control!=null&&control==m_Hover&&control.IsInteractable()&&
+                       now-m_ControlDown>=.07f&&now-m_ControlDown<1.5f)
+                    {
+                        var old=m_Gaze.RayOverride;
+                        try
+                        {
+                            m_Gaze.RayOverride=m_LastAim;m_Gaze.UpdateGaze();
+                            if(m_Gaze.Target!=null&&m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>()==control)
+                            {m_Gaze.TriggerDown();m_Gaze.TriggerUp();m_BlockUntil=now+.50f;Guard(.50f);}
+                        }
+                        finally{m_Gaze.RayOverride=old;m_Gaze.UpdateGaze();}
+                    }
+                    EndPinch();
+                }
+                m_Armed=true;
                 return;
             }
-
-            m_Pinched = true;
-            m_PinchFrame = Time.frameCount;
-            // Aim with the ray from before the fingers closed, and keep that turn while it holds.
-            if (m_Aims.TryGetAt(now - k_AimLookbackSeconds, out var before))
+            if(!m_Armed||m_Pinched||now<m_BlockUntil)return;
+            if(m_PinchSince<0)m_PinchSince=now;
+            if(now-m_PinchSince<.08f||now-m_LastTouch<.50f)return;
+            m_Pinched=true;m_PinchFrame=Time.frameCount;Guard(.3f);
+            if(m_Hover!=null&&now-m_HoverSince>=.12f)
             {
-                var line = new Ray(m_HandPoint.position, m_HandPoint.forward);
-                m_AimTurn = Quaternion.FromToRotation(line.direction, before.direction) * m_AimTurn;
-                m_HandPoint.rotation = Quaternion.LookRotation(before.direction, m_Gaze.transform.up);
+                m_PressedControl=m_Hover;m_ControlDown=now;return;
             }
-
-            // PinchRouter decides what the pinch does. Grabbing is the interactor's own: XRI reads it from
-            // this as its select, just after this runs.
-            var aim = new Ray(m_HandPoint.position, m_HandPoint.forward);
-            var previous = m_Gaze.RayOverride;
-            PinchRoute route;
+            // No head-gaze fallback. Missed hand aim cannot activate a nearby menu.
+            var previous=m_Gaze.RayOverride;
             try
             {
-                if (FindButton(aim, 5f) != null)
+                m_Gaze.RayOverride=m_LastAim;m_Gaze.UpdateGaze();
+                if(m_Gaze.Target!=null&&m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>()!=null)return;
+                if(FindGrabbable()!=null)m_Grabbing=true;
+                else if(!SettingsSummoner.IsPanelOpen&&PinchRouter.Handler!=null)
                 {
-                    m_Gaze.RayOverride = aim;
-                    m_Gaze.UpdateGaze();
+                    var route=PinchRouter.Begin(PinchSource.Hand,m_Gaze,false);
+                    m_Claimed=route==PinchRoute.Demo;
                 }
-                route = PinchRouter.Begin(PinchSource.Hand, m_Gaze, FindGrabbable() != null);
             }
-            finally
-            {
-                m_Gaze.RayOverride = previous;
-                m_Gaze.UpdateGaze();
-            }
-            m_Grabbing = route == PinchRoute.Grab;
-            m_Claimed = route == PinchRoute.Demo;
+            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
         }
 
         void EndPinch()
@@ -231,6 +260,7 @@ namespace CardboardXR.Hands
             if (m_Pinched)
                 m_ReleaseFrame = Time.frameCount;
             m_Pinched = false;
+            m_PressedControl=null;
             m_Grabbing = false;
             if (m_Claimed)
             {
