@@ -1,3 +1,7 @@
+using System;
+using System.Runtime.InteropServices;
+using Unity.Collections;
+using UnityEngine.XR.ARSubsystems;
 using UnityEngine;
 using UnityEngine.InputSystem.XR;
 using UnityEngine.Rendering;
@@ -48,6 +52,97 @@ namespace CardboardXR.Stereo
         [SerializeField] int m_TextureHeight = 540;
         [SerializeField] M3Button m_PresentationButton;
         bool m_StableWindow = true;
+        AROcclusionManager m_Occlusion;
+        Material m_DisplayMaterial;
+        Matrix4x4 m_DepthUv;
+        bool m_DepthRequested=true;
+        bool m_WantsUltraWide;
+        bool m_TryCamera=true;
+        int m_DepthCaps;
+        float m_NextCameraCheck;
+        float m_LastCameraFrame=-100f;
+        string m_LensStatus="Starting camera";
+        public string LensStatus=>m_LensStatus;
+        public string DepthStatus {get;private set;}="Waiting for depth";
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")] static extern int SkunkJamLensKind(IntPtr handle);
+        [DllImport("__Internal")] static extern int SkunkJamDepthCapabilities();
+#endif
+        public void CycleLens()
+        {
+            m_WantsUltraWide=!m_WantsUltraWide;
+            m_TryCamera=true;
+            m_NextCameraCheck=0;
+            m_LensStatus="Switching camera...";
+        }
+        public void SetDepthEnabled(bool enabled)=>m_DepthRequested=enabled;
+        void ConfigureCamera()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            if(!m_TryCamera||Time.unscaledTime<m_NextCameraCheck||m_CameraManager.subsystem==null||
+               !m_CameraManager.subsystem.running) return;
+            m_NextCameraCheck=Time.unscaledTime+1f;
+            try
+            {
+                using var configs=m_CameraManager.GetConfigurations(Allocator.Temp);
+                if(!configs.IsCreated||configs.Length==0)return;
+                var current=m_CameraManager.currentConfiguration;
+                if(!current.HasValue)return;
+                int wanted=m_WantsUltraWide?2:1;
+                int currentKind=SkunkJamLensKind(current.Value.nativeConfigurationHandle);
+                if(currentKind==wanted)
+                {m_LensStatus=wanted==2?"0.5x · ARKit ultra-wide":"1x · ARKit wide";m_TryCamera=false;return;}
+                XRCameraConfiguration? best=null;long bestScore=long.MaxValue;
+                foreach(var c in configs)
+                {
+                    if(SkunkJamLensKind(c.nativeConfigurationHandle)!=wanted)continue;
+                    // Prefer 30 fps and an efficient 1080p-class stream; actual optical FOV
+                    // comes from each new camera frame's projection, not a zoom multiplier.
+                    long score=Math.Abs((c.framerate??30)-30)*1000000L+Math.Abs((long)c.width*c.height-2073600L);
+                    if(score<bestScore){best=c;bestScore=score;}
+                }
+                if(!best.HasValue)
+                {
+                    m_LensStatus=wanted==2?"0.5x unavailable in this ARKit session":"Wide format unavailable";
+                    m_WantsUltraWide=currentKind==2;m_TryCamera=false;return;
+                }
+                m_CameraManager.currentConfiguration=best.Value;
+                m_LensStatus="Waiting for new camera format";
+                // Confirm currentConfiguration on a later update rather than claiming success now.
+            }
+            catch(Exception e){m_LensStatus="Camera switch failed";m_TryCamera=false;Debug.LogWarning("[SkunkJam] "+e.Message);}
+#else
+            m_LensStatus="Optical switching requires supported iOS ARKit";
+            m_TryCamera=false;
+#endif
+        }
+        void UpdateDepth()
+        {
+            if(m_DisplayMaterial==null)return;
+            m_DisplayMaterial.SetFloat("_DepthMode",0);
+            DepthStatus="Off";
+            if(!m_On||!m_DepthRequested||!m_StableWindow||Time.unscaledTime-m_LastCameraFrame>0.2f||m_Occlusion==null)
+                return;
+            if(m_DepthCaps==0){DepthStatus="Unsupported";return;}
+            // Keep hand calibration's environment depth request alive. Human segmentation
+            // is requested only when LiDAR scene depth is unavailable.
+            if(!m_Occlusion.enabled)m_Occlusion.enabled=true;
+            var human=(m_DepthCaps&1)==0 && (m_DepthCaps&2)!=0;
+            m_Occlusion.requestedHumanDepthMode=human?HumanSegmentationDepthMode.Fastest:HumanSegmentationDepthMode.Disabled;
+            m_Occlusion.requestedHumanStencilMode=human?HumanSegmentationStencilMode.Fastest:HumanSegmentationStencilMode.Disabled;
+            Texture depth=null;Texture stencil=null;
+            if(human){depth=m_Occlusion.humanDepthTexture;stencil=m_Occlusion.humanStencilTexture;}
+            else m_Occlusion.TryGetEnvironmentDepthTexture(out depth);
+            if(depth==null||(human&&stencil==null)){DepthStatus="Waiting for depth";return;}
+            m_DisplayMaterial.SetTexture("_RealDepth",depth);
+            if(stencil!=null)m_DisplayMaterial.SetTexture("_HumanStencil",stencil);
+            m_DisplayMaterial.SetVector("_DepthU",new Vector4(m_DepthUv.m00,m_DepthUv.m10,m_DepthUv.m20,0));
+            m_DisplayMaterial.SetVector("_DepthV",new Vector4(m_DepthUv.m01,m_DepthUv.m11,m_DepthUv.m21,0));
+            m_DisplayMaterial.SetVector("_CameraOrigin",m_ArCamera.transform.position);
+            m_DisplayMaterial.SetVector("_CameraForward",m_ArCamera.transform.forward);
+            m_DisplayMaterial.SetFloat("_DepthMode",human?2:1);
+            DepthStatus=human?"Human segmentation":"LiDAR scene depth";
+        }
 
         ARCameraManager m_CameraManager;
         TrackedPoseDriver m_PoseDriver;
@@ -96,6 +191,11 @@ namespace CardboardXR.Stereo
         void Awake()
         {
             m_CameraManager = m_ArCamera.GetComponent<ARCameraManager>();
+            m_Occlusion=m_ArCamera.GetComponent<AROcclusionManager>();
+            m_DisplayMaterial=m_Screen.material;
+#if UNITY_IOS && !UNITY_EDITOR
+            m_DepthCaps=SkunkJamDepthCapabilities();
+#endif
             m_PoseDriver = m_ArCamera.GetComponent<TrackedPoseDriver>();
             m_ShownDistance = m_Distance;
             m_StableWindow = PlayerPrefs.GetInt("SkunkJam.StableWindow", 1) != 0;
@@ -124,6 +224,7 @@ namespace CardboardXR.Stereo
             if (m_Quad != null)
                 Destroy(m_Quad);
             m_Commands?.Release();
+            if(m_DisplayMaterial!=null)Destroy(m_DisplayMaterial);
         }
 
         public void Toggle() => Choose(!m_On);
@@ -184,6 +285,8 @@ namespace CardboardXR.Stereo
             for (var i = 0; i < args.textures.Count; i++)
                 m_CameraMaterial.SetTexture(args.propertyNameIds[i], args.textures[i]);
             m_CameraMaterial.SetMatrix(k_DisplayTransformId, widened);
+            m_DepthUv=widened;
+            m_LastCameraFrame=Time.unscaledTime;
 
             var size = max - min;
             EnsureTexture(Screen.width * size.x / (Screen.height * size.y));
@@ -262,7 +365,7 @@ namespace CardboardXR.Stereo
             // left the texture on the clear colour; GLES on Android tolerated it, so this only ever
             // showed up on the iPhone, as a black passthrough image with nothing logged.
             m_Texture = new RenderTexture(width, height, 24) { name = "Passthrough" };
-            m_Screen.material.mainTexture = m_Texture;
+            m_DisplayMaterial.mainTexture = m_Texture;
         }
 
         // Reads one pixel back from the middle of the passthrough texture, once. A black quad in the
@@ -371,6 +474,8 @@ namespace CardboardXR.Stereo
                     "[Passthrough] The view follows the fused head pose");
             }
             var sixDof = m_Fusion.CurrentMode == HeadPoseFusion.Mode.SixDof;
+            if(sixDof)ConfigureCamera();
+            UpdateDepth();
             if (!m_On)
             {
                 if (m_ResumeWithSixDof && sixDof)
