@@ -303,7 +303,7 @@ namespace CardboardXR.Hands
             m_AxesVariant = LaunchOptions.GetInt("handAxes", 0);
             // The models are the largest part of the app's heat, so their rate is a launch option:
             // "handHz 10" runs the landmarker at most ten times a second, 0 on every image.
-            var handHz = LaunchOptions.GetInt("handHz", 0);
+            var handHz = LaunchOptions.GetInt("handHz", 24);
             if (handHz > 0)
                 m_TrackInterval = 1f / handHz;
             m_CameraManager.frameReceived += OnCameraFrame;
@@ -340,6 +340,8 @@ namespace CardboardXR.Hands
                 HandGeometry.ImageAxesOnScreen(m_DisplayMatrix, out m_ImageXOnScreen, out m_ImageYOnScreen);
             m_HasAxes = true;
         }
+
+        public void SetSkunkJamRate(int hz) => m_TrackInterval = hz <= 0 ? 0f : 1f / hz;
 
         void Update()
         {
