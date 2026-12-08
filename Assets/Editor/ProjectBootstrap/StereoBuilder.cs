@@ -234,6 +234,7 @@ namespace ProjectBootstrap
             var serializedRig = new SerializedObject(rig);
             serializedRig.FindProperty("m_DistortionShader").objectReferenceValue = distortionShader;
             serializedRig.ApplyModifiedPropertiesWithoutUndo();
+            head.AddComponent<AudioListener>();
             var tracker = head.AddComponent<GyroHeadTracker>();
             head.AddComponent<FrameTimingLog>();
             head.AddComponent<PerformanceLog>();
