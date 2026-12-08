@@ -240,7 +240,7 @@ namespace CardboardXR.Stereo
         {
             var eyeObject = new GameObject("Mono Eye");
             eyeObject.transform.SetParent(transform, false);
-            eyeObject.transform.localPosition = (m_Lens.GetEyeOffset(Eye.Left) + m_Lens.GetEyeOffset(Eye.Right)) / 2f;
+            eyeObject.transform.localPosition = m_MonoEyes?Vector3.zero:(m_Lens.GetEyeOffset(Eye.Left) + m_Lens.GetEyeOffset(Eye.Right)) / 2f;
 
             var eyeCamera = eyeObject.AddComponent<Camera>();
             eyeCamera.stereoTargetEye = StereoTargetEyeMask.None;
