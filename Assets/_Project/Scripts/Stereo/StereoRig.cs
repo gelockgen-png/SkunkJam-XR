@@ -27,13 +27,13 @@ namespace CardboardXR.Stereo
         [SerializeField] float m_FarClip = 1000f;
         [Tooltip("Eye texture resolution relative to half the screen each. The \"renderScale\" launch " +
                  "option overrides it, as a percentage: 70 means 0.7.")]
-        [SerializeField, Range(0.25f, 2f)] float m_RenderScale = 1f;
+        [SerializeField, Range(0.25f, 2f)] float m_RenderScale = 0.8f;
         [Tooltip("Anti-aliasing samples per eye texture: 1, 2, 4 or 8. The \"msaa\" launch option overrides it.")]
         [SerializeField, Range(1, 8)] int m_Msaa = 2;
         [SerializeField] Color m_BackgroundColor = new(0.1f, 0.1f, 0.12f);
         [Tooltip("Android runs the display at the nearest refresh rate it supports, up to this. " +
                  "The \"fps\" launch option overrides it.")]
-        [SerializeField] int m_TargetFrameRate = 120;
+        [SerializeField] int m_TargetFrameRate = 60;
         [Tooltip("Keep the CPU at most one frame ahead of the GPU: lower latency, a little less throughput.")]
         [SerializeField] bool m_LowLatency = true;
         [Tooltip("Cardboard's alignment marker: a line up from the bottom center that lines up with the middle of the viewer.")]
@@ -126,6 +126,18 @@ namespace CardboardXR.Stereo
         void OnDisable() => Teardown();
 
         // Switches between the two eyes through the viewer's lenses and one view on the whole screen.
+        public void SetSkunkJamQuality(int fps, float scale)
+        {
+            Application.targetFrameRate = fps;
+            DisplayRefreshRate.Request(fps);
+            scale = Mathf.Clamp(scale, 0.5f, 1f);
+            if (Mathf.Abs(m_RenderScale - scale) > 0.01f)
+            {
+                m_RenderScale = scale;
+                if (isActiveAndEnabled) Rebuild();
+            }
+        }
+
         public void ToggleMono() => SetMono(!m_Mono);
 
         public void SetMono(bool mono)
