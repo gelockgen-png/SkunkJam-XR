@@ -877,6 +877,7 @@ namespace ProjectBootstrap
                 new Vector2(0f, -(k_ToolbarHeight / 2f + 8f + M3Theme.k_Target / 2f)), summoner.Close);
             close.Button.navigation = new Navigation { mode = Navigation.Mode.None };
             M3.Button("Recall",panel,"Recall app",M3Button.Variant.Tonal,new Vector2(145f,-(k_ToolbarHeight/2f+8f+M3Theme.k_Target/2f)),summoner.RecallCurrent,width:124f);
+            var aim=M3.Button("Aim mode",panel,"Aim: Look",M3Button.Variant.Tonal,new Vector2(-145f,-(k_ToolbarHeight/2f+8f+M3Theme.k_Target/2f)),summoner.ToggleAim,width:124f);
 
             var serialized = new SerializedObject(summoner);
             serialized.FindProperty("m_Fusion").objectReferenceValue = fusion;
@@ -884,6 +885,7 @@ namespace ProjectBootstrap
             serialized.FindProperty("m_Sensor").objectReferenceValue = origin.GetComponent<PinchSensor>();
             serialized.FindProperty("m_Panel").objectReferenceValue = panel;
             serialized.FindProperty("m_Button").objectReferenceValue = button;
+            serialized.FindProperty("m_AimButton").objectReferenceValue=aim;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return summoner;
         }
