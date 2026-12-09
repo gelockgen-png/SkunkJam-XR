@@ -82,12 +82,12 @@ namespace CardboardXR.Demos
                     Add("Recall displays",1,3,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     break;
                 case StudioMode.Cinema:
-                    MakePanel("SKUNKJAM / WORKSPACE","Independent spatial video windows. MP4 / MOV / direct HTTPS.");
-                    Add("New display",0,0,()=>{var w=SkunkJamWorkspace.Instance;if(w==null||!w.OpenWindow())Message("Tracking required, or 3-display limit reached.");else Message(w.Summary);});
+                    MakePanel("SKUNKJAM / WORKSPACE","Laptop mirror: start sharing on Windows, then select Connect laptop.");
+                    Add("Connect laptop",0,0,()=>{SkunkJamWorkspace.Instance?.MirrorSelected();Message("Check laptop for approval. Status is on the display.");});
                     Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
-                    Add("Next display",0,1,()=>SkunkJamWorkspace.Instance?.NextSelected());
+                    Add("Manual IP",0,1,()=>SkunkJamWorkspace.Instance?.ManualMirrorSelected());
                     Add("Play / mute",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
-                    Add("Next movie",0,2,()=>SkunkJamWorkspace.Instance?.NextSelectedFile());
+                    Add("New movie display",0,2,()=>{var w=SkunkJamWorkspace.Instance;if(w==null||!w.OpenWindow())Message("Tracking required or display limit reached.");});
                     Add("Movie mode",1,2,()=>SkunkJamWorkspace.Instance?.ToggleCinema());
                     Add("Screen curve",0,3,()=>SkunkJamWorkspace.Instance?.CurveSelected());
                     Add("Hide controls",1,3,()=>{SkunkJamWorkspace.Instance?.ToggleBars();M3Fade.Hide(panel.gameObject);});
