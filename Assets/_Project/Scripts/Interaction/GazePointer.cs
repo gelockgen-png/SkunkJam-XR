@@ -62,6 +62,22 @@ namespace CardboardXR.Interaction
 
         // A ray to point with instead of the head's forward line.
         public Ray? RayOverride { get; set; }
+        public Ray? HandAimOverride { get; set; }
+        public bool PhysicalPointerBusy=>m_Held||m_PhysicalTouch;
+        public bool TryAimButton(Ray ray,out Button button)
+        {
+            button=null;if(!Raycast(ray,out var hit))return false;
+            button=hit.gameObject.GetComponentInParent<Button>();
+            return button!=null&&button.isActiveAndEnabled&&button.IsInteractable();
+        }
+        public bool TryHandClick(Ray ray,Button expected)
+        {
+            if(PhysicalPointerBusy||expected==null||!expected.isActiveAndEnabled||!expected.IsInteractable())return false;
+            if(!TryAimButton(ray,out var actual)||actual!=expected)return false;
+            var previous=RayOverride;
+            try{RayOverride=ray;UpdateGaze();TriggerDown();TriggerUp();return true;}
+            finally{RayOverride=previous;UpdateGaze();}
+        }
 
         PointerEventData EventData =>
             m_EventData ??= new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left };
@@ -82,16 +98,17 @@ namespace CardboardXR.Interaction
         // reticle onto it.
         public void UpdateGaze()
         {
-            var ray = RayOverride ?? m_TouchRay ?? new Ray(transform.position, transform.forward);
+            var ray = m_TouchRay ?? RayOverride ?? HandAimOverride ?? new Ray(transform.position, transform.forward);
             var found = Raycast(ray, out var result);
             SetTarget(found ? result.gameObject : null, result);
             TargetDistance = found ? result.distance : m_MaxDistance;
             if (m_Reticle == null)
                 return;
             // The reticle sits on the head's forward line, so it hides while another ray points.
-            var showReticle = !RayOverride.HasValue;
+            var showReticle = !m_PhysicalTouch;
             if (m_Reticle.gameObject.activeSelf != showReticle)
                 m_Reticle.gameObject.SetActive(showReticle);
+            m_Reticle.AimDirection=transform.InverseTransformDirection(ray.direction);
             m_Reticle.SetTarget(TargetDistance, IsInteractive(m_Target));
         }
 
