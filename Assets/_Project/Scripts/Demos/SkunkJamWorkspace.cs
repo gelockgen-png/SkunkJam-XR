@@ -41,7 +41,7 @@ namespace CardboardXR.Demos
             public ARAnchor nativeAnchor;
             public int anchorRevision;
             public bool anchorPending;
-            public bool anchorValid, wantedPlay, suspended, visible=true;
+            public bool anchorValid, wantedPlay, suspended, visible=true, allowOrientationOnly;
             public string name="No video", status="Choose a file";
         }
         readonly List<Window> windows=new();
@@ -76,7 +76,8 @@ namespace CardboardXR.Demos
         public void KeyboardSelected(){HideKeyboard();}
         public void MirrorSelected(){var w=MirrorWindow();if(w!=null)StartMirror(w,null);}
         public void ManualMirrorSelected(){var w=MirrorWindow();if(w!=null)ManualMirror(w);}
-        public string MirrorStatus=>selected?.mirror!=null?selected.mirror.Status:"Not connected";
+        string pairingStatus="Start sharing on your laptop first";
+        public string MirrorStatus=>selected?.mirror!=null?selected.mirror.Status:pairingStatus;
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
         public void CurveSelected(){if(selected!=null){selected.curveIndex=(selected.curveIndex+1)%4;SetSize(selected);}}
@@ -99,10 +100,10 @@ namespace CardboardXR.Demos
         bool OpenWindow(bool loadMovie)
         {
             if(core==null||VideoMaterial==null||windows.Count>=MaxWindows)return false;
-            if(!core.Fusion.IsArTracking)return false;
+            if(loadMovie&&!core.Fusion.IsArTracking)return false;
             int slot=0;
             while(windows.Exists(w=>w.slot==slot))slot++;
-            var w=new Window{slot=slot,placement=Placement.Stay};
+            var w=new Window{slot=slot,placement=core.Fusion.IsArTracking?Placement.Stay:Placement.Locked,allowOrientationOnly=!loadMovie};
             w.root=new GameObject("Spatial Display "+(slot+1)).transform;
             SceneManager.MoveGameObjectToScene(w.root.gameObject,gameObject.scene);
             w.root.SetParent(transform,false);
@@ -166,14 +167,16 @@ namespace CardboardXR.Demos
             var existing=windows.Find(w=>w.mirror!=null);
             if(existing!=null){selected=existing;ApplyAudio();return existing;}
             if(selected!=null)return selected;
-            return OpenWindow(false)?selected:null;
+            if(OpenWindow(false))return selected;
+            pairingStatus="Display limit reached. Close a display and retry.";return null;
         }
         void StartMirror(Window w,string pairing)
         {
             if(w==null||!windows.Contains(w))return;
             if(w.mirror!=null&&w.mirror.Busy&&pairing==null)return;
             if(w.mirror!=null&&w.mirror.Receiving&&pairing==null){selected=w;ApplyAudio();Place(w,true);return;}
-            HideKeyboard();w.player.Stop();w.wantedPlay=false;
+            HideKeyboard();w.player.Stop();w.wantedPlay=false;w.allowOrientationOnly=true;
+            if(!core.Fusion.IsArTracking){RemoveAnchor(w);w.placement=Placement.Locked;w.mode.Text="Locked";Place(w,true);}
             if(rtcPump==null)rtcPump=StartCoroutine(Unity.WebRTC.WebRTC.Update());
             if(w.mirror==null)w.mirror=w.root.gameObject.AddComponent<SkunkJamMirrorReceiver>();
             w.name="Laptop mirror";w.play.Text="Mute";w.lastMirrorFrame=null;w.material.mainTexture=w.texture;
@@ -198,7 +201,7 @@ namespace CardboardXR.Demos
             var value=nativeKeyboard.text;var status=nativeKeyboard.status;var w=nativeKeyboardOwner;
             nativeKeyboard=null;nativeKeyboardOwner=null;
             if(status!=TouchScreenKeyboard.Status.Done||w==null||!windows.Contains(w))return;
-            if(!SkunkJamMirrorReceiver.Parse(value,out _,out _)){w.status="Invalid IP/code";return;}
+            if(!SkunkJamMirrorReceiver.Parse(value,out _,out _)){pairingStatus=w.status="Invalid IP/code. Example: 192.168.1.25/123456";return;}
             PlayerPrefs.SetString("SkunkJam.LastMirrorAddress",value);StartMirror(w,value);
         }
         // Independent screen-space recovery controls; use the phone in hand before wearing it.
@@ -281,7 +284,7 @@ namespace CardboardXR.Demos
         }
         void Place(Window w,bool focus=false)
         {
-            if(core==null||!core.Fusion.IsArTracking)return;
+            if(core==null||(!core.Fusion.IsArTracking&&!(w.allowOrientationOnly&&w.placement==Placement.Locked)))return;
             w.distance=Mathf.Max(1.6f,w.width*1.05f)*Mathf.Max(1f,core.Rig.ViewMagnification);
             var pose=Target(w,focus);
             w.root.SetPositionAndRotation(pose.position,pose.rotation);
@@ -326,6 +329,7 @@ namespace CardboardXR.Demos
         void CycleMode(Window w)
         {
             w.placement=(Placement)(((int)w.placement+1)%3);
+            if(!core.Fusion.IsArTracking&&w.allowOrientationOnly){w.placement=Placement.Locked;w.mode.Text="Locked";return;}
             if(w.placement==Placement.Stay)
                 AttachAnchor(w,new Pose(w.root.position,w.root.rotation));
             else RemoveAnchor(w);
@@ -333,7 +337,7 @@ namespace CardboardXR.Demos
         }
         public void RecallAll()
         {
-            if(core==null||!core.Fusion.IsArTracking)return;
+            if(core==null)return;
             foreach(var w in windows){w.focused=false;w.controlsVisible=true;Place(w);w.root.GetChild(2).gameObject.SetActive(w.visible);}
         }
         public void CloseAll()
@@ -450,7 +454,7 @@ namespace CardboardXR.Demos
         void OnModeChanging(HeadPoseFusion.Mode mode)
         {
             // A new AR session has a different origin; never silently reuse the old anchor.
-            foreach(var w in windows){RemoveAnchor(w);Suspend(w,true);}
+            foreach(var w in windows){RemoveAnchor(w);Suspend(w,true);if(w.allowOrientationOnly){w.placement=Placement.Locked;w.mode.Text="Locked";}}
             if(roomRoot!=null)
             {
                 roomRoot.gameObject.SetActive(false);
@@ -471,7 +475,7 @@ namespace CardboardXR.Demos
         {
             if(core==null)return;
             PollNativeKeyboard();
-            if(phoneStatus!=null&&Time.unscaledTime>=nextPhoneStatus){nextPhoneStatus=Time.unscaledTime+.25f;phoneStatus.text=!core.Fusion.IsArTracking?"AR tracking unavailable. Enable 6DoF.":MirrorStatus;}
+            if(phoneStatus!=null&&Time.unscaledTime>=nextPhoneStatus){nextPhoneStatus=Time.unscaledTime+.25f;phoneStatus.text=MirrorStatus;}
             bool tracking=core.Fusion.IsArTracking;
             bool scanning=SkunkJamRuntime.Instance!=null&&SkunkJamRuntime.Instance.NativeScanActive;
             bool visible=tracking&&!scanning;
@@ -490,7 +494,8 @@ namespace CardboardXR.Demos
                     }
                 }
                 bool anchored=w.nativeAnchor!=null&&w.nativeAnchor.trackingState==TrackingState.Tracking;
-                bool show=visible&&(anchored||w.anchorValid||w.anchorPending||w.placement!=Placement.Stay);
+                bool orientationOnly=w.allowOrientationOnly&&w.placement==Placement.Locked&&!scanning;
+                bool show=(visible||orientationOnly)&&(anchored||w.anchorValid||w.anchorPending||w.placement!=Placement.Stay);
                 // Disable the actual graphics instead of the whole root, preserving player state.
                 if(w.visible!=show)
                 {
