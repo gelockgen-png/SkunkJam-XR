@@ -59,6 +59,12 @@ namespace CardboardXR.Demos
         string entry="";
         bool shift,mirrorEntry;
         Coroutine rtcPump;
+        TouchScreenKeyboard nativeKeyboard;
+        Window nativeKeyboardOwner;
+        UnityEngine.UI.Text phoneStatus;
+        RectTransform phoneMenu;
+        bool phoneMenuOpen;
+        float nextPhoneStatus;
         float nextStatus;
         static readonly Color Panel=new(.09f,.105f,.14f,.97f);
         static readonly Color Accent=new(.65f,.83f,1f);
@@ -68,7 +74,9 @@ namespace CardboardXR.Demos
         public void ToggleSelected(){if(selected!=null)Toggle(selected);}
         public void NextSelectedFile(){if(selected!=null)NextFile(selected);}
         public void KeyboardSelected(){HideKeyboard();}
-        public void MirrorSelected(){HideKeyboard();}
+        public void MirrorSelected(){var w=MirrorWindow();if(w!=null)StartMirror(w,null);}
+        public void ManualMirrorSelected(){var w=MirrorWindow();if(w!=null)ManualMirror(w);}
+        public string MirrorStatus=>selected?.mirror!=null?selected.mirror.Status:"Not connected";
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
         public void CurveSelected(){if(selected!=null){selected.curveIndex=(selected.curveIndex+1)%4;SetSize(selected);}}
@@ -85,8 +93,10 @@ namespace CardboardXR.Demos
             core=CoreServices.Instance;
             if(core!=null)core.Fusion.ModeChanging+=OnModeChanging;
             anchorManager=FindFirstObjectByType<ARAnchorManager>();
+            BuildPhoneControls();
         }
-        public bool OpenWindow()
+        public bool OpenWindow()=>OpenWindow(true);
+        bool OpenWindow(bool loadMovie)
         {
             if(core==null||VideoMaterial==null||windows.Count>=MaxWindows)return false;
             if(!core.Fusion.IsArTracking)return false;
@@ -131,7 +141,7 @@ namespace CardboardXR.Demos
             frame.GetComponent<MeshFilter>().sharedMesh=w.rimMesh;
             BuildControls(w);
             windows.Add(w);selected=w;SetSize(w);Place(w);ApplyAudio();
-            NextFile(w);
+            if(loadMovie)NextFile(w);
             return true;
         }
         void BuildControls(Window w)
@@ -141,14 +151,79 @@ namespace CardboardXR.Demos
             w.title=M3.Text("Title",bar,"DISPLAY "+(w.slot+1),M3Theme.Type.TitleMedium,new Vector2(0,48),new Vector2(520,35),Accent);
             w.play=M3.Button("Play",bar,"Play",M3Button.Variant.Tonal,new Vector2(-220,0),()=>Toggle(w),width:100);
             M3.Button("File",bar,"File",M3Button.Variant.Tonal,new Vector2(-110,0),()=>NextFile(w),width:100);
-            M3.Button("URL",bar,"Movie",M3Button.Variant.Tonal,Vector2.zero,()=>NextFile(w),width:100);
+            M3.Button("Mirror",bar,"Laptop",M3Button.Variant.Tonal,Vector2.zero,()=>StartMirror(w,null),width:100);
             w.mode=M3.Button("Mode",bar,"Stay",M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
             M3.Button("Size",bar,"Size",M3Button.Variant.Text,new Vector2(-110,-48),()=>{w.sizeIndex=(w.sizeIndex+1)%4;SetSize(w);},width:100);
             M3.Button("Curve",bar,"Curve",M3Button.Variant.Text,new Vector2(0,-48),()=>{w.curveIndex=(w.curveIndex+1)%4;SetSize(w);},width:100);
-            M3.Button("Forward",bar,"+10s",M3Button.Variant.Text,new Vector2(110,-48),()=>Seek(w,10),width:100);
+            M3.Button("Manual",bar,"Manual IP",M3Button.Variant.Text,new Vector2(110,-48),()=>ManualMirror(w),width:100);
             M3.Button("Place",bar,"Place",M3Button.Variant.Text,new Vector2(220,-48),()=>Place(w),width:100);
+        }
+        Window MirrorWindow()
+        {
+            // Reuse an existing mirror rather than create duplicates on repeated taps.
+            var existing=windows.Find(w=>w.mirror!=null);
+            if(existing!=null){selected=existing;ApplyAudio();return existing;}
+            if(selected!=null)return selected;
+            return OpenWindow(false)?selected:null;
+        }
+        void StartMirror(Window w,string pairing)
+        {
+            if(w==null||!windows.Contains(w))return;
+            if(w.mirror!=null&&w.mirror.Busy&&pairing==null)return;
+            if(w.mirror!=null&&w.mirror.Receiving&&pairing==null){selected=w;ApplyAudio();Place(w,true);return;}
+            HideKeyboard();w.player.Stop();w.wantedPlay=false;
+            if(rtcPump==null)rtcPump=StartCoroutine(Unity.WebRTC.WebRTC.Update());
+            if(w.mirror==null)w.mirror=w.root.gameObject.AddComponent<SkunkJamMirrorReceiver>();
+            w.name="Laptop mirror";w.play.Text="Mute";w.lastMirrorFrame=null;w.material.mainTexture=w.texture;
+            var old=RenderTexture.active;RenderTexture.active=w.texture;GL.Clear(false,true,Color.black);RenderTexture.active=old;
+            selected=w;ApplyAudio();
+            if(pairing==null)w.mirror.Discover();
+            else if(SkunkJamMirrorReceiver.Parse(pairing,out var ip,out var code))w.mirror.Connect(ip,code);
+            HandInteractorRig.Guard(.45f);
+        }
+        void ManualMirror(Window w)
+        {
+            if(w==null||nativeKeyboard!=null)return;
+            HideKeyboard();nativeKeyboardOwner=w;
+            if(TouchScreenKeyboard.isSupported)
+                nativeKeyboard=TouchScreenKeyboard.Open(PlayerPrefs.GetString("SkunkJam.LastMirrorAddress",""),TouchScreenKeyboardType.Default,false,false,false,false,"192.168.1.25/123456");
+            else ShowKeyboard(w,true);
+        }
+        void PollNativeKeyboard()
+        {
+            if(nativeKeyboard==null)return;
+            if(nativeKeyboard.status==TouchScreenKeyboard.Status.Visible)return;
+            var value=nativeKeyboard.text;var status=nativeKeyboard.status;var w=nativeKeyboardOwner;
+            nativeKeyboard=null;nativeKeyboardOwner=null;
+            if(status!=TouchScreenKeyboard.Status.Done||w==null||!windows.Contains(w))return;
+            if(!SkunkJamMirrorReceiver.Parse(value,out _,out _)){w.status="Invalid IP/code";return;}
+            PlayerPrefs.SetString("SkunkJam.LastMirrorAddress",value);StartMirror(w,value);
+        }
+        // Independent screen-space recovery controls; use the phone in hand before wearing it.
+        void BuildPhoneControls()
+        {
+            var go=new GameObject("Phone mirror recovery",typeof(RectTransform),typeof(Canvas),typeof(UnityEngine.UI.CanvasScaler),typeof(UnityEngine.UI.GraphicRaycaster));
+            SceneManager.MoveGameObjectToScene(go,gameObject.scene);go.transform.SetParent(transform,false);
+            var canvas=go.GetComponent<Canvas>();canvas.renderMode=RenderMode.ScreenSpaceOverlay;canvas.sortingOrder=32000;
+            var scaler=go.GetComponent<UnityEngine.UI.CanvasScaler>();scaler.uiScaleMode=UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;scaler.referenceResolution=new Vector2(1280,720);scaler.matchWidthOrHeight=.5f;
+            var root=(RectTransform)go.transform;
+            UnityEngine.UI.Button Button(string name,RectTransform parent,Vector2 pos,Vector2 size,UnityEngine.Events.UnityAction action)
+            {
+                var item=new GameObject(name,typeof(RectTransform),typeof(UnityEngine.UI.Image),typeof(UnityEngine.UI.Button));var rt=(RectTransform)item.transform;rt.SetParent(parent,false);rt.anchorMin=rt.anchorMax=new Vector2(1,0);rt.pivot=new Vector2(1,0);rt.anchoredPosition=pos;rt.sizeDelta=size;
+                item.GetComponent<UnityEngine.UI.Image>().color=new Color(.10f,.17f,.25f,.97f);
+                var label=new GameObject("Label",typeof(RectTransform),typeof(UnityEngine.UI.Text));label.transform.SetParent(rt,false);var lr=(RectTransform)label.transform;lr.anchorMin=Vector2.zero;lr.anchorMax=Vector2.one;lr.offsetMin=lr.offsetMax=Vector2.zero;var t=label.GetComponent<UnityEngine.UI.Text>();t.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");t.fontSize=20;t.alignment=TextAnchor.MiddleCenter;t.color=Color.white;t.text=name;t.raycastTarget=false;
+                var button=item.GetComponent<UnityEngine.UI.Button>();button.onClick.AddListener(action);return button;
+            }
+            Button("Laptop",root,new Vector2(-18,18),new Vector2(120,54),()=>{phoneMenuOpen=!phoneMenuOpen;phoneMenu.gameObject.SetActive(phoneMenuOpen);});
+            var menu=new GameObject("Laptop connection",typeof(RectTransform),typeof(UnityEngine.UI.Image));phoneMenu=(RectTransform)menu.transform;phoneMenu.SetParent(root,false);phoneMenu.anchorMin=phoneMenu.anchorMax=new Vector2(1,0);phoneMenu.pivot=new Vector2(1,0);phoneMenu.anchoredPosition=new Vector2(-18,84);phoneMenu.sizeDelta=new Vector2(440,240);menu.GetComponent<UnityEngine.UI.Image>().color=new Color(.055f,.09f,.14f,.98f);
+            var state=new GameObject("Status",typeof(RectTransform),typeof(UnityEngine.UI.Text));state.transform.SetParent(phoneMenu,false);var sr=(RectTransform)state.transform;sr.anchorMin=new Vector2(0,.5f);sr.anchorMax=Vector2.one;sr.offsetMin=new Vector2(14,0);sr.offsetMax=new Vector2(-14,-10);phoneStatus=state.GetComponent<UnityEngine.UI.Text>();phoneStatus.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");phoneStatus.fontSize=22;phoneStatus.color=Color.white;phoneStatus.alignment=TextAnchor.MiddleCenter;phoneStatus.raycastTarget=false;
+            Button("Find laptop",phoneMenu,new Vector2(-226,62),new Vector2(200,48),MirrorSelected);
+            Button("Manual IP",phoneMenu,new Vector2(-14,62),new Vector2(200,48),ManualMirrorSelected);
+            Button("Disconnect",phoneMenu,new Vector2(-226,10),new Vector2(200,44),()=>{if(selected?.mirror!=null)selected.mirror.Disconnect();});
+            Button("Hide",phoneMenu,new Vector2(-14,10),new Vector2(200,44),()=>{phoneMenuOpen=false;phoneMenu.gameObject.SetActive(false);});
+            menu.SetActive(false);
         }
         void SetSize(Window w)
         {
@@ -270,6 +345,7 @@ namespace CardboardXR.Demos
         {
             if(!windows.Remove(w))return;
             if(keyboardOwner==w)HideKeyboard();
+            if(nativeKeyboardOwner==w){if(nativeKeyboard!=null)nativeKeyboard.active=false;nativeKeyboard=null;nativeKeyboardOwner=null;}
             RemoveAnchor(w);
             if(w.mirror!=null){w.mirror.Disconnect();Destroy(w.mirror);w.mirror=null;}
             w.player.Stop();w.player.targetTexture=null;
@@ -394,6 +470,8 @@ namespace CardboardXR.Demos
         void LateUpdate()
         {
             if(core==null)return;
+            PollNativeKeyboard();
+            if(phoneStatus!=null&&Time.unscaledTime>=nextPhoneStatus){nextPhoneStatus=Time.unscaledTime+.25f;phoneStatus.text=!core.Fusion.IsArTracking?"AR tracking unavailable. Enable 6DoF.":MirrorStatus;}
             bool tracking=core.Fusion.IsArTracking;
             bool scanning=SkunkJamRuntime.Instance!=null&&SkunkJamRuntime.Instance.NativeScanActive;
             bool visible=tracking&&!scanning;
@@ -403,6 +481,7 @@ namespace CardboardXR.Demos
                 if(w.mirror!=null)
                 {
                     var frame=w.mirror.Frame;
+                    if(frame==null&&w.lastMirrorFrame!=null){w.material.mainTexture=w.texture;w.lastMirrorFrame=null;}
                     if(frame!=null)
                     {
                         if(w.lastMirrorFrame!=frame){w.lastMirrorFrame=frame;w.material.mainTexture=frame;}
