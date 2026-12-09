@@ -22,7 +22,8 @@ namespace CardboardXR.Demos
         void Start()
         {
             core=CoreServices.Instance;
-            if(core==null||CameraManager==null||OcclusionManager==null||DepthMaterial==null||!DepthMaterial.shader.isSupported)return;
+            if(core==null)return;
+            if(CameraManager==null||OcclusionManager==null||DepthMaterial==null||!DepthMaterial.shader.isSupported){core.Passthrough.SetMeasuredDepthStatus("Pixel depth unavailable");return;}
             var screen=core.Passthrough.CameraScreen;
             if(screen==null||!screen.TryGetComponent<MeshFilter>(out var filter))return;
             var go=new GameObject("Pixel occlusion (depth only)");
@@ -33,7 +34,7 @@ namespace CardboardXR.Demos
             material=new Material(DepthMaterial);mask.sharedMaterial=material;
             mask.shadowCastingMode=ShadowCastingMode.Off;mask.receiveShadows=false;mask.enabled=false;
         }
-        bool Requested=>core!=null&&SkunkJamRuntime.Instance!=null&&SkunkJamRuntime.Instance.Occlusion&&
+        bool Requested=>core!=null&&SkunkJamRuntime.Instance!=null&&SkunkJamRuntime.Instance.Occlusion&&SkunkJamRuntime.Instance.DepthBudgetAvailable&&
             core.Passthrough.IsOn&&core.Fusion.IsArTracking&&!SkunkJamRuntime.Instance.NativeScanActive;
         void Update()
         {
@@ -41,6 +42,8 @@ namespace CardboardXR.Demos
             bool human=Requested&&!core.Passthrough.SupportsMeasuredDepth&&core.Passthrough.SupportsPeopleDepth;
             if(Requested&&!OcclusionManager.enabled)OcclusionManager.enabled=true;
             if(!OcclusionManager.enabled)return;
+            var preference=human?OcclusionPreferenceMode.PreferHumanOcclusion:Requested?OcclusionPreferenceMode.PreferEnvironmentOcclusion:OcclusionPreferenceMode.NoOcclusion;
+            if(OcclusionManager.requestedOcclusionPreferenceMode!=preference)OcclusionManager.requestedOcclusionPreferenceMode=preference;
             var depth=human?HumanSegmentationDepthMode.Best:HumanSegmentationDepthMode.Disabled;
             var stencil=human?HumanSegmentationStencilMode.Best:HumanSegmentationStencilMode.Disabled;
             if(OcclusionManager.requestedHumanDepthMode!=depth)OcclusionManager.requestedHumanDepthMode=depth;
