@@ -75,7 +75,7 @@ namespace CardboardXR.Interaction
             if(PhysicalPointerBusy||expected==null||!expected.isActiveAndEnabled||!expected.IsInteractable())return false;
             if(!TryAimButton(ray,out var actual)||actual!=expected)return false;
             var previous=RayOverride;
-            try{RayOverride=ray;UpdateGaze();TriggerDown();TriggerUp();return true;}
+            try{RayOverride=ray;UpdateGaze();TriggerDown();TriggerUp();if(m_Reticle!=null)m_Reticle.Confirm();return true;}
             finally{RayOverride=previous;UpdateGaze();}
         }
 
@@ -105,7 +105,7 @@ namespace CardboardXR.Interaction
             if (m_Reticle == null)
                 return;
             // The reticle sits on the head's forward line, so it hides while another ray points.
-            var showReticle = !m_PhysicalTouch;
+            var showReticle = !m_PhysicalTouch&&(!RayOverride.HasValue||Vector3.Distance(ray.origin,transform.position)<.05f);
             if (m_Reticle.gameObject.activeSelf != showReticle)
                 m_Reticle.gameObject.SetActive(showReticle);
             m_Reticle.AimDirection=transform.InverseTransformDirection(ray.direction);
