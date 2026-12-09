@@ -77,7 +77,7 @@ namespace CardboardXR.Demos
         public void MirrorSelected(){var w=MirrorWindow();if(w!=null)StartMirror(w,null);}
         public void ManualMirrorSelected(){var w=MirrorWindow();if(w!=null)ManualMirror(w);}
         string pairingStatus="Start sharing on your laptop first";
-        public string MirrorStatus=>selected?.mirror!=null?selected.mirror.Status:pairingStatus;
+        public string MirrorStatus=>selected?.mirror!=null?selected.mirror.Status+(selected.mirror.HasAudio?" • Audio available":" • No audio yet"):pairingStatus;
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
         public void CurveSelected(){if(selected!=null){selected.curveIndex=(selected.curveIndex+1)%4;SetSize(selected);}}
@@ -153,7 +153,7 @@ namespace CardboardXR.Demos
             w.play=M3.Button("Play",bar,"Play",M3Button.Variant.Tonal,new Vector2(-220,0),()=>Toggle(w),width:100);
             M3.Button("File",bar,"File",M3Button.Variant.Tonal,new Vector2(-110,0),()=>NextFile(w),width:100);
             M3.Button("Mirror",bar,"Laptop",M3Button.Variant.Tonal,Vector2.zero,()=>StartMirror(w,null),width:100);
-            w.mode=M3.Button("Mode",bar,"Stay",M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
+            w.mode=M3.Button("Mode",bar,w.placement.ToString(),M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
             M3.Button("Size",bar,"Size",M3Button.Variant.Text,new Vector2(-110,-48),()=>{w.sizeIndex=(w.sizeIndex+1)%4;SetSize(w);},width:100);
@@ -201,7 +201,7 @@ namespace CardboardXR.Demos
             var value=nativeKeyboard.text;var status=nativeKeyboard.status;var w=nativeKeyboardOwner;
             nativeKeyboard=null;nativeKeyboardOwner=null;
             if(status!=TouchScreenKeyboard.Status.Done||w==null||!windows.Contains(w))return;
-            if(!SkunkJamMirrorReceiver.Parse(value,out _,out _)){pairingStatus=w.status="Invalid IP/code. Example: 192.168.1.25/123456";return;}
+            if(!SkunkJamMirrorReceiver.Parse(value,out _,out _)){if(w.mirror!=null){w.mirror.Disconnect();Destroy(w.mirror);w.mirror=null;}pairingStatus=w.status="Invalid IP/code. Example: 192.168.1.25/123456";return;}
             PlayerPrefs.SetString("SkunkJam.LastMirrorAddress",value);StartMirror(w,value);
         }
         // Independent screen-space recovery controls; use the phone in hand before wearing it.
@@ -220,11 +220,15 @@ namespace CardboardXR.Demos
                 var button=item.GetComponent<UnityEngine.UI.Button>();button.onClick.AddListener(action);return button;
             }
             Button("Laptop",root,new Vector2(-18,18),new Vector2(120,54),()=>{phoneMenuOpen=!phoneMenuOpen;phoneMenu.gameObject.SetActive(phoneMenuOpen);});
-            var menu=new GameObject("Laptop connection",typeof(RectTransform),typeof(UnityEngine.UI.Image));phoneMenu=(RectTransform)menu.transform;phoneMenu.SetParent(root,false);phoneMenu.anchorMin=phoneMenu.anchorMax=new Vector2(1,0);phoneMenu.pivot=new Vector2(1,0);phoneMenu.anchoredPosition=new Vector2(-18,84);phoneMenu.sizeDelta=new Vector2(440,240);menu.GetComponent<UnityEngine.UI.Image>().color=new Color(.055f,.09f,.14f,.98f);
-            var state=new GameObject("Status",typeof(RectTransform),typeof(UnityEngine.UI.Text));state.transform.SetParent(phoneMenu,false);var sr=(RectTransform)state.transform;sr.anchorMin=new Vector2(0,.5f);sr.anchorMax=Vector2.one;sr.offsetMin=new Vector2(14,0);sr.offsetMax=new Vector2(-14,-10);phoneStatus=state.GetComponent<UnityEngine.UI.Text>();phoneStatus.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");phoneStatus.fontSize=22;phoneStatus.color=Color.white;phoneStatus.alignment=TextAnchor.MiddleCenter;phoneStatus.raycastTarget=false;
-            Button("Find laptop",phoneMenu,new Vector2(-226,62),new Vector2(200,48),MirrorSelected);
-            Button("Manual IP",phoneMenu,new Vector2(-14,62),new Vector2(200,48),ManualMirrorSelected);
-            Button("Disconnect",phoneMenu,new Vector2(-226,10),new Vector2(200,44),()=>{if(selected?.mirror!=null)selected.mirror.Disconnect();});
+            var menu=new GameObject("Laptop connection",typeof(RectTransform),typeof(UnityEngine.UI.Image));phoneMenu=(RectTransform)menu.transform;phoneMenu.SetParent(root,false);phoneMenu.anchorMin=phoneMenu.anchorMax=new Vector2(1,0);phoneMenu.pivot=new Vector2(1,0);phoneMenu.anchoredPosition=new Vector2(-18,84);phoneMenu.sizeDelta=new Vector2(440,340);menu.GetComponent<UnityEngine.UI.Image>().color=new Color(.055f,.09f,.14f,.98f);
+            var state=new GameObject("Status",typeof(RectTransform),typeof(UnityEngine.UI.Text));state.transform.SetParent(phoneMenu,false);var sr=(RectTransform)state.transform;sr.anchorMin=new Vector2(0,.66f);sr.anchorMax=Vector2.one;sr.offsetMin=new Vector2(14,0);sr.offsetMax=new Vector2(-14,-10);phoneStatus=state.GetComponent<UnityEngine.UI.Text>();phoneStatus.font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");phoneStatus.fontSize=22;phoneStatus.color=Color.white;phoneStatus.alignment=TextAnchor.MiddleCenter;phoneStatus.raycastTarget=false;
+            Button("Find laptop",phoneMenu,new Vector2(-226,166),new Vector2(200,48),MirrorSelected);
+            Button("Manual IP",phoneMenu,new Vector2(-14,166),new Vector2(200,48),ManualMirrorSelected);
+            Button("Size",phoneMenu,new Vector2(-226,114),new Vector2(200,48),SizeSelected);
+            Button("Curve",phoneMenu,new Vector2(-14,114),new Vector2(200,48),CurveSelected);
+            Button("Mute / sound",phoneMenu,new Vector2(-226,62),new Vector2(200,48),ToggleSelected);
+            Button("Reposition",phoneMenu,new Vector2(-14,62),new Vector2(200,48),()=>{if(selected!=null)Place(selected,true);});
+            Button("Disconnect",phoneMenu,new Vector2(-226,10),new Vector2(200,44),()=>{if(selected?.mirror!=null)Close(selected);pairingStatus="Disconnected. Restart sharing to connect again.";});
             Button("Hide",phoneMenu,new Vector2(-14,10),new Vector2(200,44),()=>{phoneMenuOpen=false;phoneMenu.gameObject.SetActive(false);});
             menu.SetActive(false);
         }
@@ -371,7 +375,7 @@ namespace CardboardXR.Demos
         }
         void Toggle(Window w)
         {
-            if(w.mirror!=null){w.mirror.Muted=!w.mirror.Muted;w.play.Text=w.mirror.Muted?"Unmute":"Mute";return;}
+            if(w.mirror!=null){if(selected!=w){selected=w;ApplyAudio();}else w.mirror.Muted=!w.mirror.Muted;w.play.Text=w.mirror.Muted?"Unmute":"Mute";w.audio.Text=w.mirror.Muted?"Sound off":"Sound on";return;}
             if(!w.player.isPrepared){if(string.IsNullOrEmpty(w.player.url))NextFile(w);else w.wantedPlay=!w.wantedPlay;return;}
             w.wantedPlay=!w.player.isPlaying;
             if(w.wantedPlay&&!w.suspended)w.player.Play();else w.player.Pause();
