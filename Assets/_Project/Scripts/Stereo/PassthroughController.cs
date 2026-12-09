@@ -55,6 +55,10 @@ namespace CardboardXR.Stereo
         AROcclusionManager m_Occlusion;
         Material m_DisplayMaterial;
         Matrix4x4 m_DepthUv;
+        public Matrix4x4 CameraImageUv=>m_DepthUv;
+        public Renderer CameraScreen=>m_Screen;
+        public long CameraTimestampNs {get;private set;}
+        public float CameraFrameAge=>Time.unscaledTime-m_LastCameraFrame;
         bool m_DepthRequested=true;
         bool m_WantsUltraWide;
         bool m_TryCamera=false;
@@ -281,6 +285,7 @@ namespace CardboardXR.Stereo
                 m_CameraMaterial.SetTexture(args.propertyNameIds[i], args.textures[i]);
             m_CameraMaterial.SetMatrix(k_DisplayTransformId, widened);
             m_DepthUv=widened;
+            CameraTimestampNs=args.timestampNs??0L;
             m_LastCameraFrame=Time.unscaledTime;
 
             var size = max - min;
