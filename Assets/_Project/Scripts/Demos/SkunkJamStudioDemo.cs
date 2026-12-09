@@ -83,7 +83,7 @@ namespace CardboardXR.Demos
                     break;
                 case StudioMode.Cinema:
                     MakePanel("SKUNKJAM / WORKSPACE","Laptop mirror: start sharing on Windows, then select Connect laptop.");
-                    Add("Connect laptop",0,0,()=>{SkunkJamWorkspace.Instance?.MirrorSelected();Message("Check laptop for approval. Status is on the display.");});
+                    Add("Connect laptop",0,0,()=>{var w=SkunkJamWorkspace.Instance;if(w!=null){w.MirrorSelected();if(w.Count>0)M3Fade.Hide(panel.gameObject);else Message(w.MirrorStatus);}});
                     Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     Add("Manual IP",0,1,()=>SkunkJamWorkspace.Instance?.ManualMirrorSelected());
                     Add("Play / mute",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
