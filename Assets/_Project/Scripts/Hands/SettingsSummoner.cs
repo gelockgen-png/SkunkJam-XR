@@ -65,6 +65,9 @@ namespace CardboardXR.Hands
 
         [SerializeField] M3Button m_ModeButton;
         [SerializeField] M3Button m_ReachButton;
+        [SerializeField] M3Button m_AimButton;
+        public void ToggleAim(){HandInteractorRig.ToggleAimMode();UpdateModeLabels();}
+        void Start()=>UpdateModeLabels();
         public enum HudMode { Follow, Stay, Locked }
         HudMode m_Mode;
         bool m_Reach;
@@ -95,6 +98,7 @@ namespace CardboardXR.Hands
         {
             if (m_ModeButton != null) m_ModeButton.Text = m_Mode.ToString();
             if (m_ReachButton != null) m_ReachButton.Text = m_Reach ? "Near" : "Far";
+            if(m_AimButton!=null)m_AimButton.Text=HandInteractorRig.HandAimEnabled?"Aim: Hand":"Aim: Look";
         }
         static SettingsSummoner s_Instance;
 
