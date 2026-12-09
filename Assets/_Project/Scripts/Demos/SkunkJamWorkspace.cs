@@ -67,8 +67,8 @@ namespace CardboardXR.Demos
         public void NextSelected(){if(windows.Count==0)return;int i=windows.IndexOf(selected);selected=windows[(i+1)%windows.Count];ApplyAudio();}
         public void ToggleSelected(){if(selected!=null)Toggle(selected);}
         public void NextSelectedFile(){if(selected!=null)NextFile(selected);}
-        public void KeyboardSelected(){if(selected!=null)ShowKeyboard(selected);}
-        public void MirrorSelected(){if(selected==null&&!OpenWindow())return;if(selected!=null)ShowKeyboard(selected,true);}
+        public void KeyboardSelected(){HideKeyboard();}
+        public void MirrorSelected(){HideKeyboard();}
         public void ToggleBars(){foreach(var w in windows){w.controlsVisible=!w.controlsVisible;w.root.GetChild(2).gameObject.SetActive(w.visible&&w.controlsVisible);}}
         public void SizeSelected(){if(selected!=null){selected.sizeIndex=(selected.sizeIndex+1)%4;SetSize(selected);}}
         public void CurveSelected(){if(selected!=null){selected.curveIndex=(selected.curveIndex+1)%4;SetSize(selected);}}
@@ -141,7 +141,7 @@ namespace CardboardXR.Demos
             w.title=M3.Text("Title",bar,"DISPLAY "+(w.slot+1),M3Theme.Type.TitleMedium,new Vector2(0,48),new Vector2(520,35),Accent);
             w.play=M3.Button("Play",bar,"Play",M3Button.Variant.Tonal,new Vector2(-220,0),()=>Toggle(w),width:100);
             M3.Button("File",bar,"File",M3Button.Variant.Tonal,new Vector2(-110,0),()=>NextFile(w),width:100);
-            M3.Button("URL",bar,"Source",M3Button.Variant.Tonal,Vector2.zero,()=>ShowKeyboard(w,true),width:100);
+            M3.Button("URL",bar,"Movie",M3Button.Variant.Tonal,Vector2.zero,()=>NextFile(w),width:100);
             w.mode=M3.Button("Mode",bar,"Stay",M3Button.Variant.Tonal,new Vector2(110,0),()=>CycleMode(w),width:100);
             M3.Button("Close",bar,"Close",M3Button.Variant.Outlined,new Vector2(220,0),()=>Close(w),width:100);
             w.audio=M3.Button("Audio",bar,"Audio",M3Button.Variant.Text,new Vector2(-220,-48),()=>{selected=w;ApplyAudio();},width:100);
