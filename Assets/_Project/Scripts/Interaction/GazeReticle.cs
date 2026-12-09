@@ -38,6 +38,7 @@ namespace CardboardXR.Interaction
         // Whether a hand is in the camera's view, ready to pinch: the reticle turns light blue, since
         // otherwise nothing says whether a pinch will register.
         public bool HandSeen { get; set; }
+        public Vector3 AimDirection {get;set;}=Vector3.forward;
 
         public void SetTarget(float distance, bool interactive)
         {
@@ -61,7 +62,9 @@ namespace CardboardXR.Interaction
             var outline = Mathf.Tan(m_OutlineDegrees * Mathf.Deg2Rad);
             var quadRadius = outer + outline;
 
-            transform.localPosition = new Vector3(0f, 0f, m_Distance);
+            var direction=AimDirection.sqrMagnitude>.5f?AimDirection.normalized:Vector3.forward;
+            transform.localPosition=direction*m_Distance;
+            transform.localRotation=Quaternion.LookRotation(direction,Vector3.up);
             var size = 2f * quadRadius * m_Distance;
             transform.localScale = new Vector3(size, size, 1f);
             m_Block.SetFloat(k_Inner, inner / quadRadius);
