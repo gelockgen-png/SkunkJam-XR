@@ -7,23 +7,9 @@ using UnityEngine.XR.Interaction.Toolkit.Interactors;
 
 namespace CardboardXR.Hands
 {
-    // Two ways to reach things that never overlap: the head looks at UI and at surfaces and a pinch
-    // clicks them, while things to pick up are taken by the hand — beside them, or along the line from
-    // the eyes through the point between the thumb and index fingertips. A pinch never clicks what it
-    // could pick up, and never picks up what it clicks; PinchRouter decides which, and a button under
-    // the gaze comes first.
-    // Every frame, before XRI's interaction manager (XRInteractionUpdateOrder.k_InteractionManager,
-    // −105), this puts the interactor's point between the fingertips, facing along that line, which
-    // both its casters and its attach controller use: a near sphere for what's beside the fingers, a
-    // far ray for what's out of reach, and what's held follows the hand.
-    // Closing the fingers moves the point between them, and with it the ray, by a median 5.6 degrees
-    // on the phone, so a pinch aims with the ray from k_AimLookbackSeconds before it (AimHistory) and
-    // keeps that turn while it holds something, easing back when the fingers open.
-    // A brief loss keeps the pinch, so tracking flickers don't drop what's being carried; after
-    // m_LostSeconds the interactor turns off, which lets go. That grace is short, because a hand
-    // holding something sits close to the camera, where its 68 by 42 degrees see a window only about
-    // 27 by 15 cm across: carrying a cube, the hand leaves the view far more often than it opens, so
-    // leaving the view has to let go promptly. Put it on the XR Origin. Logs [Hands].
+    // UI selection is separate from physical grabbing. No release-aim requirement,
+    // no simultaneous poke detector, and no finger-axis laser. Each gesture can
+    // activate at most one control. Default is look + pinch; hand aim is explicit.
     [DefaultExecutionOrder(-110)]
     public class HandInteractorRig : MonoBehaviour, IXRInputButtonReader
     {
@@ -44,256 +30,181 @@ namespace CardboardXR.Hands
                  "leaving the camera's view is how a hand usually ends up letting go of something.")]
         [SerializeField] float m_LostSeconds = 0.25f;
 
-        readonly AimHistory m_Aims = new(k_AimHistorySeconds);
-        float m_LastSeen = float.NegativeInfinity;
-        bool m_Pinched;
-        float m_PinchSince = -1f;
-        float m_LastTouch = -100f;
-        bool m_TouchLatched;
-        UnityEngine.UI.Button m_TouchCandidate, m_TouchApproach;
-        float m_TouchSince;
-        int m_TouchResult=-1;
-        int m_TouchSamples;
-        int m_LastTouchTrackingResult=-1;
-        Vector3 m_FilteredPoint;
-        bool m_FilterReady;
-        UnityEngine.UI.Selectable m_Hover, m_PressedControl;
-        float m_HoverSince, m_ControlDown, m_BlockUntil;
-        bool m_Armed;
-        Ray m_LastAim;
-        LineRenderer m_UiRay;
-        Material m_UiRayMaterial;
-        Vector3 m_HitPoint;
-        int m_LastAimResult=-1;
+        static bool s_HandAim;
+        static bool s_ModeLoaded;
+        static int s_ModeRevision;
+        public static bool HandAimEnabled=>s_HandAim;
+        public static void ToggleAimMode()
+        {
+            s_HandAim=!s_HandAim;s_ModeLoaded=true;s_ModeRevision++;
+            PlayerPrefs.SetInt("SkunkJam.V006.HandAim",s_HandAim?1:0);
+            Guard(.35f);
+        }
         public static float InteractionUntil {get;private set;}
         public static bool Interacting=>Time.unscaledTime<InteractionUntil;
         public static void Guard(float seconds=.45f){InteractionUntil=Mathf.Max(InteractionUntil,Time.unscaledTime+seconds);}
-        // Whether this pinch took hold of something, rather than clicking.
-        bool m_Grabbing;
-        // Whether a demo claimed this pinch (PinchRouter.Handler), rather than it clicking.
-        bool m_Claimed;
-        int m_PinchFrame = -1;
-        int m_ReleaseFrame = -1;
-        // How the ray is turned from the hand's line: at a pinch, back onto the line from before it.
-        Quaternion m_AimTurn = Quaternion.identity;
+        float m_LastSeen=-100f,m_LastFresh=-100f,m_LastClick=-100f;
+        int m_LastResult=-1,m_ModeRevision=-1,m_OpenSamples,m_CloseSamples;
+        bool m_Armed,m_Pinched,m_Grabbing,m_Claimed,m_FilterReady;
+        int m_PinchFrame=-1,m_ReleaseFrame=-1;
+        Vector3 m_FilteredPoint,m_LocalAim=Vector3.forward;
+        bool m_AimReady;
+        UnityEngine.UI.Button m_Hover,m_Candidate;
+        Ray m_HoverRay,m_CandidateRay;
+        float m_HoverAt=-100f;
+        public bool IsPinching=>m_Pinched;
+        public bool IsActive=>m_Interactor!=null&&m_Interactor.gameObject.activeSelf;
+        public bool HasGrabTarget=>FindGrabbable()!=null;
 
-        public bool IsPinching => m_Pinched;
-
-        // Whether the hand is being tracked well enough to reach anything.
-        public bool IsActive => m_Interactor != null && m_Interactor.gameObject.activeSelf;
-
-        // Whether the interactor is on something that can be picked up, near or along the ray.
-        public bool HasGrabTarget => FindGrabbable() != null;
-
+        void Awake()
+        {
+            if(!s_ModeLoaded){s_HandAim=PlayerPrefs.GetInt("SkunkJam.V006.HandAim",0)!=0;s_ModeLoaded=true;}
+        }
+        void ResetUi()
+        {
+            m_Armed=false;m_OpenSamples=m_CloseSamples=0;m_Hover=m_Candidate=null;m_HoverAt=-100f;m_AimReady=false;
+            if(m_Gaze!=null)m_Gaze.HandAimOverride=null;
+        }
         void OnDisable()
         {
-            if(m_UiRay!=null)m_UiRay.enabled=false;
-            EndPinch();
-            m_Aims.Clear();
-            m_AimTurn = Quaternion.identity;
-            if (m_Interactor != null)
-                m_Interactor.gameObject.SetActive(false);
+            EndPinch();ResetUi();m_FilterReady=false;m_LastResult=-1;
+            if(m_Interactor!=null)m_Interactor.gameObject.SetActive(false);
         }
-
         void Update()
         {
-            var now = Time.unscaledTime;
-            var tracked = m_Tracker.IsTracking;
-            if (tracked)
+            float now=Time.unscaledTime;
+            bool tracked=m_Tracker.IsTracking;
+            bool fresh=tracked&&m_Tracker.ResultCount!=m_LastResult;
+            if(fresh){m_LastResult=m_Tracker.ResultCount;m_LastFresh=now;}
+            bool usable=tracked&&now-m_LastFresh<.22f&&m_Tracker.Presence>=.50f;
+            if(m_ModeRevision!=s_ModeRevision){m_ModeRevision=s_ModeRevision;ResetUi();}
+            if(usable)
             {
-                m_LastSeen = now;
-                var eyes = m_Gaze.transform;
-                var raw = m_Tracker.PinchPoint;
-                if (!m_FilterReady) { m_FilteredPoint = raw; m_FilterReady = true; }
-                var speed = Vector3.Distance(raw, m_FilteredPoint) / Mathf.Max(0.001f, Time.unscaledDeltaTime);
-                m_FilteredPoint = Vector3.Lerp(m_FilteredPoint, raw, 1f - Mathf.Exp(-Time.unscaledDeltaTime * Mathf.Lerp(13f, 35f, Mathf.Clamp01(speed / 1.5f))));
-                var fingertips = m_FilteredPoint;
-                var line = new Ray(fingertips, fingertips - eyes.position);
-                m_Aims.Add(now, line);
-                if (!m_Pinched)
-                    m_AimTurn = Quaternion.Slerp(m_AimTurn, Quaternion.identity,
-                        1f - Mathf.Exp(-Time.unscaledDeltaTime / k_AimReturnSeconds));
-                m_HandPoint.SetPositionAndRotation(fingertips,
-                    m_AimTurn * Quaternion.LookRotation(line.direction, eyes.up));
+                m_LastSeen=now;
+                var raw=m_Tracker.PinchPoint;
+                if(!m_FilterReady){m_FilteredPoint=raw;m_FilterReady=true;}
+                float dt=Mathf.Max(.001f,Time.unscaledDeltaTime);
+                float speed=Vector3.Distance(raw,m_FilteredPoint)/dt;
+                m_FilteredPoint=Vector3.Lerp(m_FilteredPoint,raw,1-Mathf.Exp(-dt*Mathf.Lerp(13,35,Mathf.Clamp01(speed/1.5f))));
+                var direction=m_FilteredPoint-m_Gaze.transform.position;
+                if(direction.sqrMagnitude>.001f)m_HandPoint.SetPositionAndRotation(m_FilteredPoint,Quaternion.LookRotation(direction,m_Gaze.transform.up));
             }
-
-            // Picking things up needs a hand, so the interactor only runs while there is one.
-            var hasHand = now - m_LastSeen <= m_LostSeconds;
-            if (m_Interactor.gameObject.activeSelf != hasHand)
-                m_Interactor.gameObject.SetActive(hasHand);
-            if (!hasHand)
+            bool hasHand=now-m_LastSeen<=m_LostSeconds;
+            if(m_Interactor.gameObject.activeSelf!=hasHand)m_Interactor.gameObject.SetActive(hasHand);
+            if(!usable)
             {
-                EndPinch();
-                m_Aims.Clear();
-                m_FilterReady = false;
-                m_TouchCandidate = null;m_TouchApproach=null;
-                m_TouchLatched = false;
-                m_PinchSince = -1f;
-                m_Armed=false;m_PressedControl=null;m_Hover=null;m_LastAimResult=-1;if(m_UiRay!=null)m_UiRay.enabled=false;
+                // A single missed frame does not release a held object or rearm a click.
+                if(now-m_LastFresh>.18f||!hasHand){ResetUi();m_FilterReady=false;}
+                if(!hasHand)EndPinch();
                 return;
             }
-            if (tracked)
+            if(m_Gaze.PhysicalPointerBusy)return;
+            if(fresh)
             {
-                UpdateHover(now);
-                UpdateTouch(now);
-                UpdatePinch(now);
+                float ratio=m_Tracker.PinchRatio, gap=m_Tracker.PinchDistance;
+                bool strong=ratio<=.34f||(m_Tracker.ShapeFits&&gap<=.032f&&ratio<.82f);
+                bool closed=strong||ratio<=.48f||(m_Tracker.ShapeFits&&gap<=.047f&&ratio<1.05f)||m_Feed.IsPinching;
+                bool open=ratio>=.88f||(m_Tracker.ShapeFits&&gap>=.072f&&ratio>=.60f);
+                if(m_Tracker.EdgeDistance<.025f){strong=false;closed=false;open=false;}
+                if(open)
+                {
+                    m_CloseSamples=0;m_Candidate=null;
+                    if(++m_OpenSamples>=2){m_Armed=true;EndPinch();}
+                }
+                else if(closed)
+                {
+                    m_OpenSamples=0;
+                    if(m_CloseSamples++==0)
+                    {
+                        m_Candidate=now-m_HoverAt<=.22f?m_Hover:null;
+                        m_CandidateRay=m_HoverRay;
+                    }
+                    if(m_Armed&&!m_Pinched&&(strong||m_CloseSamples>=2)&&now-m_LastClick>=.24f)
+                    {
+                        m_Armed=false;m_Pinched=true;m_PinchFrame=Time.frameCount;
+                        if(SettingsSummoner.TryConsumeHandPinch(m_Tracker.PinchPoint)){m_LastClick=now;Guard(.45f);}
+                        else if(m_Candidate!=null&&m_Gaze.TryHandClick(m_CandidateRay,m_Candidate))
+                        {m_LastClick=now;Guard(.35f);Debug.Log("[Hands] UI confirmed "+m_Candidate.name);}
+                        else if(m_Candidate==null)
+                        {
+                            // Keep existing demo gestures/grabs, but never let a missed UI
+                            // selection fall through to an unrelated head-gaze button.
+                            var previous=m_Gaze.RayOverride;
+                            try
+                            {
+                                m_Gaze.RayOverride=CurrentAim();m_Gaze.UpdateGaze();
+                                if(m_Gaze.Target!=null&&m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>()!=null){}
+                                else if(FindGrabbable()!=null)m_Grabbing=true;
+                                else if(!SettingsSummoner.IsPanelOpen&&PinchRouter.Handler!=null)
+                                    m_Claimed=PinchRouter.Begin(PinchSource.Hand,m_Gaze,false)==PinchRoute.Demo;
+                            }
+                            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
+                        }
+                    }
+                }
+                else {m_OpenSamples=0;if(!m_Pinched)m_CloseSamples=0;}
+                if(!closed&&!m_Pinched)UpdateHandAim();
             }
-            else { m_TouchCandidate = null;m_TouchApproach=null; m_PinchSince = -1f; m_PressedControl=null;m_Armed=false;m_Hover=null;if(m_UiRay!=null)m_UiRay.enabled=false; }
+            if(!m_Pinched&&m_CloseSamples==0)UpdateHover(now);
+            else if(m_Candidate!=null&&s_HandAim)m_Gaze.HandAimOverride=m_CandidateRay;
         }
 
+        Ray CurrentAim()
+        {
+            var eyes=m_Gaze.transform;
+            return new Ray(eyes.position,s_HandAim&&m_AimReady?eyes.TransformDirection(m_LocalAim):eyes.forward);
+        }
+        void UpdateHandAim()
+        {
+            if(!s_HandAim){m_AimReady=false;return;}
+            var eyes=m_Gaze.transform;
+            // Use the ray from the camera/eyes through the index tip, not the
+            // short, noisy bone axis. Work in head coordinates to avoid world drift.
+            var delta=eyes.InverseTransformPoint(m_Tracker.Joints[8]);
+            if(delta.z<=.10f)return;
+            var raw=delta.normalized;
+            if(!m_AimReady){m_LocalAim=raw;m_AimReady=true;return;}
+            float error=Vector3.Angle(m_LocalAim,raw);
+            if(error<.35f)return;
+            m_LocalAim=Vector3.Slerp(m_LocalAim,raw,Mathf.Lerp(.24f,.78f,Mathf.Clamp01(error/8f))).normalized;
+        }
         void UpdateHover(float now)
         {
-            if(m_Feed.IsPinching||m_Tracker.ResultCount==m_LastAimResult)return;
-            m_LastAimResult=m_Tracker.ResultCount;
-            var joints=m_Tracker.Joints;
-            // Index-directed ray, independent of the headset's gaze.
-            var direction=(joints[8]-joints[5]).normalized;
-            if(direction.sqrMagnitude<.5f||m_Tracker.Presence<.65f){m_Hover=null;DrawAim(false);return;}
-            var raw=new Ray(joints[8],direction);
-            m_LastAim=m_LastAim.direction.sqrMagnitude<.5f?raw:new Ray(raw.origin,Vector3.Slerp(m_LastAim.direction,direction,.5f));
-            var previous=m_Gaze.RayOverride;
-            try
+            var ray=CurrentAim();
+            if(s_HandAim&&!m_AimReady){m_Gaze.HandAimOverride=null;return;}
+            UnityEngine.UI.Button best=null;
+            Ray bestRay=ray;
+            // Exact hits always win. Only assist an empty gap, never jump from
+            // one directly hit button to its neighbour.
+            if(!m_Gaze.TryAimButton(ray,out best))
             {
-                m_Gaze.RayOverride=m_LastAim;m_Gaze.UpdateGaze();
-                var target=m_Gaze.Target!=null?m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>():null;
-                if(target!=null&&(!target.IsInteractable()||!target.isActiveAndEnabled))target=null;
-                if(target!=m_Hover){m_Hover=target;m_HoverSince=now;}
-                if(target!=null){Guard(.22f);m_HitPoint=m_LastAim.GetPoint(m_Gaze.TargetDistance);}
-                DrawAim(target!=null);
-            }
-            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
-        }
-
-        void DrawAim(bool visible)
-        {
-            if(m_UiRay==null&&visible)
-            {
-                var shader=Shader.Find("Universal Render Pipeline/Unlit");
-                if(shader==null||!shader.isSupported)return;
-                var go=new GameObject("Spatial pointing ray");go.transform.SetParent(transform,false);
-                m_UiRay=go.AddComponent<LineRenderer>();m_UiRay.useWorldSpace=true;m_UiRay.positionCount=2;
-                m_UiRay.startWidth=.0028f;m_UiRay.endWidth=.0012f;
-                m_UiRayMaterial=new Material(shader);m_UiRayMaterial.color=new Color(.38f,.77f,1f);
-                m_UiRay.sharedMaterial=m_UiRayMaterial;m_UiRay.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-            if(m_UiRay==null)return;
-            m_UiRay.enabled=visible;
-            if(visible){m_UiRay.SetPosition(0,m_LastAim.origin);m_UiRay.SetPosition(1,m_HitPoint);}
-        }
-        void OnDestroy(){if(m_UiRayMaterial!=null)Destroy(m_UiRayMaterial);}
-
-        // Near touch uses the tracked index tip and the actual world-space UI geometry.
-        // Require a short dwell and withdrawal; never use a stale hand to activate.
-        void UpdateTouch(float now)
-        {
-            if(m_Tracker.ResultCount==m_LastTouchTrackingResult)return;
-            m_LastTouchTrackingResult=m_Tracker.ResultCount;
-            var j = m_Tracker.Joints;
-            if (now<m_BlockUntil || !m_Armed || m_Feed.IsPinching || m_Pinched || !m_Tracker.ShapeFits || m_Tracker.Presence < 0.65f ||
-                Vector3.Distance(j[8], j[5]) < 0.045f)
-            { m_TouchCandidate = null; m_TouchSamples=0; return; }
-            var dir = (j[8] - j[6]).normalized;
-            if (dir.sqrMagnitude < 0.5f) return;
-            var ray = new Ray(j[8] - dir * 0.015f, dir);
-            var button=FindButton(ray,.085f,out float distance);
-            if(button==null||distance>.045f)
-            {
-                m_TouchLatched=false;m_TouchApproach=button;m_TouchCandidate=null;m_TouchSamples=0;return;
-            }
-            if(distance>.026f||m_TouchApproach!=button||m_TouchLatched)return;
-            if (button != m_TouchCandidate)
-            { m_TouchCandidate = button; m_TouchSince = now; m_TouchSamples=1; m_TouchResult=m_Tracker.ResultCount; return; }
-            if(m_TouchResult!=m_Tracker.ResultCount){m_TouchSamples++;m_TouchResult=m_Tracker.ResultCount;}
-            if (m_TouchLatched || m_TouchSamples<2 || now - m_TouchSince < 0.10f || now - m_LastTouch < 0.50f) return;
-            m_TouchLatched = true;
-            m_LastTouch = now;m_BlockUntil=now+.50f;Guard(.50f);
-            // Use the same UI pointer event path as an ordinary gaze click, including state feedback.
-            var previous=m_Gaze.RayOverride;
-            try
-            {
-                m_Gaze.RayOverride=ray; m_Gaze.UpdateGaze();
-                if(m_Gaze.Target!=null && m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Button>()==button)
-                {m_Gaze.TriggerDown();m_Gaze.TriggerUp();}
-            }
-            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
-        }
-
-        static UnityEngine.UI.Button FindButton(Ray ray, float maxDistance,out float hitDistance)
-        {
-            UnityEngine.UI.Button best = null;
-            foreach (var canvas in GazeCanvas.Active)
-            {
-                if (!canvas.Raycast(ray, maxDistance, out var hit, out var distance)) continue;
-                var button = hit.GetComponentInParent<UnityEngine.UI.Button>();
-                if (button == null || !button.IsInteractable() || !button.isActiveAndEnabled) continue;
-                best = button; maxDistance = distance;
-            }
-            hitDistance=maxDistance;return best;
-        }
-
-        void UpdatePinch(float now)
-        {
-            bool pinched=m_Feed.IsPinching;
-            if(!pinched)
-            {
-                m_PinchSince=-1f;
-                if(m_Pinched)
+                best=null;
+                var eyes=m_Gaze.transform;
+                float radius=s_HandAim?1.35f:.85f;
+                for(int ring=1;ring<=2&&best==null;ring++)
                 {
-                    var control=m_PressedControl;m_PressedControl=null;
-                    if(control!=null&&control==m_Hover&&control.IsInteractable()&&
-                       now-m_ControlDown>=.07f&&now-m_ControlDown<1.5f)
+                    float r=Mathf.Tan(radius*ring*.5f*Mathf.Deg2Rad);
+                    UnityEngine.UI.Button first=null;Ray firstRay=ray;bool ambiguous=false;
+                    for(int i=0;i<8;i++)
                     {
-                        var old=m_Gaze.RayOverride;
-                        try
-                        {
-                            m_Gaze.RayOverride=m_LastAim;m_Gaze.UpdateGaze();
-                            if(m_Gaze.Target!=null&&m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>()==control)
-                            {m_Gaze.TriggerDown();m_Gaze.TriggerUp();m_BlockUntil=now+.50f;Guard(.50f);}
-                        }
-                        finally{m_Gaze.RayOverride=old;m_Gaze.UpdateGaze();}
+                        float a=i*Mathf.PI*.25f;
+                        var test=new Ray(ray.origin,(ray.direction+eyes.right*(Mathf.Cos(a)*r)+eyes.up*(Mathf.Sin(a)*r)).normalized);
+                        if(!m_Gaze.TryAimButton(test,out var hit))continue;
+                        if(first==null){first=hit;firstRay=test;}else if(first!=hit){ambiguous=true;break;}
                     }
-                    EndPinch();
-                }
-                m_Armed=true;
-                return;
-            }
-            if(!m_Armed||m_Pinched||now<m_BlockUntil||m_LastAim.direction.sqrMagnitude<.5f)return;
-            if(m_PinchSince<0)m_PinchSince=now;
-            if(now-m_PinchSince<.08f||now-m_LastTouch<.50f)return;
-            m_Pinched=true;m_PinchFrame=Time.frameCount;Guard(.3f);
-            if(m_Hover!=null&&now-m_HoverSince>=.12f)
-            {
-                m_PressedControl=m_Hover;m_ControlDown=now;return;
-            }
-            if(SettingsSummoner.TryConsumeHandPinch(m_Tracker.PinchPoint)){m_BlockUntil=now+.55f;return;}
-            // No head-gaze fallback. Missed hand aim cannot activate a nearby menu.
-            var previous=m_Gaze.RayOverride;
-            try
-            {
-                m_Gaze.RayOverride=m_LastAim;m_Gaze.UpdateGaze();
-                if(m_Gaze.Target!=null&&m_Gaze.Target.GetComponentInParent<UnityEngine.UI.Selectable>()!=null)return;
-                if(FindGrabbable()!=null)m_Grabbing=true;
-                else if(!SettingsSummoner.IsPanelOpen&&PinchRouter.Handler!=null)
-                {
-                    var route=PinchRouter.Begin(PinchSource.Hand,m_Gaze,false);
-                    m_Claimed=route==PinchRoute.Demo;
+                    if(ambiguous)break;
+                    if(first!=null){best=first;bestRay=firstRay;}
                 }
             }
-            finally{m_Gaze.RayOverride=previous;m_Gaze.UpdateGaze();}
+            m_Hover=best;m_HoverRay=bestRay;m_HoverAt=now;
+            m_Gaze.HandAimOverride=s_HandAim||best!=null?bestRay:(Ray?)null;
+            if(best!=null)Guard(.12f);
         }
-
         void EndPinch()
         {
-            if (m_Pinched)
-                m_ReleaseFrame = Time.frameCount;
-            m_Pinched = false;
-            m_PressedControl=null;
-            m_Grabbing = false;
-            if (m_Claimed)
-            {
-                m_Claimed = false;
-                PinchRouter.End();
-            }
+            if(m_Pinched)m_ReleaseFrame=Time.frameCount;
+            m_Pinched=false;m_Grabbing=false;m_Candidate=null;
+            if(m_Claimed){m_Claimed=false;PinchRouter.End();}
         }
 
         // What the interactor is on that could be picked up, or null. The hovers are the interaction
