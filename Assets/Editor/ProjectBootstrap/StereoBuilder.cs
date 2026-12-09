@@ -100,6 +100,8 @@ namespace ProjectBootstrap
                 throw new System.InvalidOperationException("Missing persistent workspace.");
             if(UnityEngine.Object.FindFirstObjectByType<SkunkJamRuntime>()==null)
                 throw new System.InvalidOperationException("Missing runtime in Core.");
+            HandInteractorRig.VerifyGestureRules();
+            Debug.Log("[SkunkJam] Gesture rules passed (8 cases).");
             Debug.Log("[SkunkJam] BUILD GATE PASSED: "+scenes.Length+" scenes, native plugins and Core runtime.");
         }
 
