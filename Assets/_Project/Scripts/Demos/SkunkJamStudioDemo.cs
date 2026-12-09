@@ -87,7 +87,7 @@ namespace CardboardXR.Demos
                     Add("Recall displays",1,0,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     Add("Next display",0,1,()=>SkunkJamWorkspace.Instance?.NextSelected());
                     Add("Play / mute",1,1,()=>SkunkJamWorkspace.Instance?.ToggleSelected());
-                    Add("Laptop mirror",0,2,()=>{SkunkJamWorkspace.Instance?.MirrorSelected();M3Fade.Hide(panel.gameObject);});
+                    Add("Next movie",0,2,()=>SkunkJamWorkspace.Instance?.NextSelectedFile());
                     Add("Movie mode",1,2,()=>SkunkJamWorkspace.Instance?.ToggleCinema());
                     Add("Screen curve",0,3,()=>SkunkJamWorkspace.Instance?.CurveSelected());
                     Add("Hide controls",1,3,()=>{SkunkJamWorkspace.Instance?.ToggleBars();M3Fade.Hide(panel.gameObject);});
@@ -100,6 +100,7 @@ namespace CardboardXR.Demos
                     Add("Test optical lens",0,2,core.Passthrough.CycleLens);
                     Add("Recall displays",1,2,()=>SkunkJamWorkspace.Instance?.RecallAll());
                     Add("People depth",0,3,()=>SkunkJamRuntime.Instance.ToggleOcclusion());
+                    Add("Switch aim",1,3,()=>{if(core.Settings!=null)core.Settings.ToggleAim();Message(CardboardXR.Hands.HandInteractorRig.HandAimEnabled?"Hand aim: move fingertip, pinch once":"Look aim: center ring, pinch once");});
                     break;
             }
             Add("Back to apps",0,4,()=>core.Demos.ExitToLobby());
