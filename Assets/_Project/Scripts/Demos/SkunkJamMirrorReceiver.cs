@@ -21,7 +21,7 @@ namespace CardboardXR.Demos
         VideoStreamTrack video;
         AudioStreamTrack audioTrack;
         Texture frame;
-        float lastFrame=-100f;
+        bool connected;
         int generation;
         bool muteRequested;
 #if UNITY_IOS && !UNITY_EDITOR
@@ -33,7 +33,7 @@ namespace CardboardXR.Demos
         Coroutine negotiation;
         public string Status {get;private set;}="Disconnected";
         public Texture Frame=>frame;
-        public bool Receiving=>frame!=null&&Time.unscaledTime-lastFrame<3f;
+        public bool Receiving=>frame!=null&&connected&&!Failed;
         public bool Busy=>negotiation!=null;
         public bool Failed {get;private set;}
         public bool HasAudio {get;private set;}
@@ -111,7 +111,7 @@ namespace CardboardXR.Demos
                 if(e.Track is VideoStreamTrack vt)
                 {
                     video=vt;
-                    video.OnVideoReceived+=texture=>{if(attempt!=generation)return;frame=texture;lastFrame=Time.unscaledTime;Status="Live";};
+                    video.OnVideoReceived+=texture=>{if(attempt!=generation)return;frame=texture;Status=connected?"Video ready":"Receiving texture";};
                 }
                 else if(e.Track is AudioStreamTrack at)
                 {
@@ -121,8 +121,9 @@ namespace CardboardXR.Demos
             peer.OnConnectionStateChange=state=>
             {
                 if(attempt!=generation)return;
+                connected=state==RTCPeerConnectionState.Connected;
                 if(state==RTCPeerConnectionState.Failed||state==RTCPeerConnectionState.Closed){Failed=true;Status="Connection lost. Restart sender, then reconnect.";}
-                else if(!Receiving)Status=state.ToString();
+                else Status=Receiving?"Video ready":state.ToString();
             };
             var remote=new RTCSessionDescription{type=RTCSdpType.Offer,sdp=offer.sdp};
             var set=peer.SetRemoteDescription(ref remote);yield return set;
@@ -141,7 +142,7 @@ namespace CardboardXR.Demos
             limit=Time.realtimeSinceStartup+20;
             while(frame==null&&!Failed&&Time.realtimeSinceStartup<limit)yield return null;
             if(frame==null){Fail("Connected without video. Restart sharing/check Wi-Fi.");yield break;}
-            Status="Live";negotiation=null;
+            Status=connected?"Video ready":"Video texture received";negotiation=null;
         }
         static string Request(IPAddress address,string method,string path,string body)
         {
@@ -172,9 +173,8 @@ namespace CardboardXR.Demos
             if(negotiation!=null){StopCoroutine(negotiation);negotiation=null;}
             if(audio!=null)audio.Stop();
             if(peer!=null){peer.Close();peer.Dispose();peer=null;}
-            video?.Dispose();audioTrack?.Dispose();video=null;audioTrack=null;frame=null;lastFrame=-100f;HasAudio=false;Failed=false;Status="Disconnected";
+            video?.Dispose();audioTrack?.Dispose();video=null;audioTrack=null;frame=null;connected=false;HasAudio=false;Failed=false;Status="Disconnected";
         }
-        void Update(){if(frame!=null&&!Receiving&&!Failed)Status="Video stalled";}
         void OnDestroy()=>Disconnect();
     }
 }
