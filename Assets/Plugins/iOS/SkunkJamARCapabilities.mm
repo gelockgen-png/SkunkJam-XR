@@ -32,6 +32,8 @@ extern "C" int SkunkJamDepthCapabilities() {
 @property(nonatomic,strong) NSNetServiceBrowser *browser;
 @property(nonatomic,strong) NSMutableArray<NSNetService *> *services;
 @property(nonatomic,copy) NSString *result;
+- (void)begin;
+- (void)end;
 @end
 @implementation SJMirrorBrowser
 - (void)begin {
@@ -45,7 +47,7 @@ extern "C" int SkunkJamDepthCapabilities() {
 - (void)end {
     [self.browser stop];self.browser.delegate=nil;self.browser=nil;
     for(NSNetService *s in self.services){[s stop];s.delegate=nil;}
-    [self.services removeAllObjects];
+    [self.services removeAllObjects];self.result=@"";
 }
 - (void)netServiceBrowser:(NSNetServiceBrowser *)b didFindService:(NSNetService *)s moreComing:(BOOL)more {
     if(self.services.count>=8)return;
