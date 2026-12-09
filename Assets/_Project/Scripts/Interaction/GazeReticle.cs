@@ -39,6 +39,8 @@ namespace CardboardXR.Interaction
         // otherwise nothing says whether a pinch will register.
         public bool HandSeen { get; set; }
         public Vector3 AimDirection {get;set;}=Vector3.forward;
+        float m_ConfirmedUntil=-100f;
+        public void Confirm()=>m_ConfirmedUntil=Time.unscaledTime+.18f;
 
         public void SetTarget(float distance, bool interactive)
         {
@@ -70,7 +72,7 @@ namespace CardboardXR.Interaction
             m_Block.SetFloat(k_Inner, inner / quadRadius);
             m_Block.SetFloat(k_Outer, outer / quadRadius);
             m_Block.SetFloat(k_Outline, outline / quadRadius);
-            m_Block.SetColor(k_Color, HandSeen ? m_HandColor : m_Color);
+            m_Block.SetColor(k_Color, Time.unscaledTime<m_ConfirmedUntil?new Color(.35f,1f,.58f,1f):HandSeen ? m_HandColor : m_Color);
             m_Renderer.SetPropertyBlock(m_Block);
         }
 
