@@ -67,6 +67,9 @@ jobs:
           done
           # iOS requests local network permission when the receiver pairs with a laptop.
           /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription Connect to your laptop for private screen and audio mirroring." "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Connect to your laptop for private screen and audio mirroring." "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :NSBonjourServices" "$APP/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _sjmirror._tcp" "$APP/Info.plist"
           # The V0.0.1 installer rejected the single-slice fat UnityRuntime binary.
           # Reproduce the thin ARM64 representation used in the working sideload package.
           RUNTIME="$APP/Frameworks/UnityRuntime.framework/UnityRuntime"
