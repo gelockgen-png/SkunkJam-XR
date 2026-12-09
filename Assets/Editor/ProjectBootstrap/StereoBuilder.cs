@@ -288,9 +288,10 @@ namespace ProjectBootstrap
             var measured=demosObject.AddComponent<SkunkJamMeasuredDepth>();
             measured.CameraManager=arCamera.GetComponent<ARCameraManager>();
             measured.OcclusionManager=arCamera.GetComponent<AROcclusionManager>();
-            var depthShader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Shaders/DepthMask.shader");
+            var depthShader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/_Project/Shaders/SkunkJamPixelOcclusion.shader");
             if(depthShader!=null&&!ShaderUtil.ShaderHasError(depthShader))
-                measured.DepthMaterial=SaveAsset(new Material(depthShader){name="Measured depth only"},$"{GeneratedFolder}/SkunkJamMeasuredDepth.mat");
+                measured.DepthMaterial=SaveAsset(new Material(depthShader){name="Pixel depth only"},$"{GeneratedFolder}/SkunkJamMeasuredDepth.mat");
+            else Debug.LogWarning("[SkunkJam] Pixel depth unavailable; preserving working passthrough.");
             EditorSceneManager.SaveScene(scene, CoreScene);
             return catalog;
         }
