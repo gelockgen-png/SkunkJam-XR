@@ -51,7 +51,7 @@ namespace CardboardXR.Hands
         bool m_AimReady;
         UnityEngine.UI.Button m_Hover,m_Candidate;
         Ray m_HoverRay,m_CandidateRay;
-        float m_HoverAt=-100f;
+        float m_HoverAt=-100f,m_LastAssist=-100f;
         public bool IsPinching=>m_Pinched;
         public bool IsActive=>m_Interactor!=null&&m_Interactor.gameObject.activeSelf;
         public bool HasGrabTarget=>FindGrabbable()!=null;
@@ -102,10 +102,7 @@ namespace CardboardXR.Hands
             if(fresh)
             {
                 float ratio=m_Tracker.PinchRatio, gap=m_Tracker.PinchDistance;
-                bool strong=ratio<=.34f||(m_Tracker.ShapeFits&&gap<=.032f&&ratio<.82f);
-                bool closed=strong||ratio<=.48f||(m_Tracker.ShapeFits&&gap<=.047f&&ratio<1.05f)||m_Feed.IsPinching;
-                bool open=ratio>=.88f||(m_Tracker.ShapeFits&&gap>=.072f&&ratio>=.60f);
-                if(m_Tracker.EdgeDistance<.025f){strong=false;closed=false;open=false;}
+                ClassifyPinch(ratio,gap,m_Tracker.ShapeFits,m_Feed.IsPinching,m_Tracker.EdgeDistance,out bool strong,out bool closed,out bool open);
                 if(open)
                 {
                     m_CloseSamples=0;m_Candidate=null;
@@ -124,7 +121,7 @@ namespace CardboardXR.Hands
                         m_Armed=false;m_Pinched=true;m_PinchFrame=Time.frameCount;
                         if(SettingsSummoner.TryConsumeHandPinch(m_Tracker.PinchPoint)){m_LastClick=now;Guard(.45f);}
                         else if(m_Candidate!=null&&m_Gaze.TryHandClick(m_CandidateRay,m_Candidate))
-                        {m_LastClick=now;Guard(.35f);Debug.Log("[Hands] UI confirmed "+m_Candidate.name);}
+                        {m_LastClick=now;Guard(.35f);Debug.Log("[Hands] UI pinch confirmed");}
                         else if(m_Candidate==null)
                         {
                             // Keep existing demo gestures/grabs, but never let a missed UI
@@ -147,6 +144,31 @@ namespace CardboardXR.Hands
             }
             if(!m_Pinched&&m_CloseSamples==0)UpdateHover(now);
             else if(m_Candidate!=null&&s_HandAim)m_Gaze.HandAimOverride=m_CandidateRay;
+        }
+
+        public static void ClassifyPinch(float ratio,float gap,bool shape,bool feed,float edge,out bool strong,out bool closed,out bool open)
+        {
+            strong=ratio<=.34f||(shape&&gap<=.032f&&ratio<.82f);
+            closed=strong||ratio<=.48f||(shape&&gap<=.047f&&ratio<1.05f)||(feed&&ratio<.72f);
+            open=ratio>=.88f||(shape&&gap>=.072f&&ratio>=.60f);
+            if(float.IsNaN(ratio)||float.IsInfinity(ratio)||edge<.015f){strong=false;closed=false;open=false;return;}
+            if(open){strong=false;closed=false;}
+        }
+        public static void VerifyGestureRules()
+        {
+            void Check(float ratio,float gap,bool shape,bool feed,float edge,bool expectedStrong,bool expectedClosed,bool expectedOpen)
+            {
+                ClassifyPinch(ratio,gap,shape,feed,edge,out var strong,out var closed,out var open);
+                if(strong!=expectedStrong||closed!=expectedClosed||open!=expectedOpen)throw new System.InvalidOperationException("Gesture classification regression: "+ratio);
+            }
+            Check(.25f,.025f,true,false,.1f,true,true,false);
+            Check(.43f,.08f,false,false,.1f,false,true,false);
+            Check(.96f,.025f,true,true,.1f,false,false,true);
+            Check(.60f,.09f,true,false,.1f,false,false,true);
+            Check(.25f,.02f,true,true,.005f,false,false,false);
+            Check(.65f,.08f,false,false,.1f,false,false,false);
+            Check(.76f,.025f,false,true,.1f,false,false,false);
+            Check(float.NaN,.025f,true,true,.1f,false,false,false);
         }
 
         Ray CurrentAim()
@@ -180,8 +202,13 @@ namespace CardboardXR.Hands
             {
                 best=null;
                 var eyes=m_Gaze.transform;
+                // Only retain a previously highlighted target through a small empty gap.
+                if(m_Hover!=null&&Vector3.Angle(ray.direction,m_HoverRay.direction)<(s_HandAim?1.7f:1.0f)&&m_Gaze.TryAimButton(m_HoverRay,out var retained)&&retained==m_Hover)
+                {best=retained;bestRay=m_HoverRay;}
                 float radius=s_HandAim?1.35f:.85f;
-                for(int ring=1;ring<=2&&best==null;ring++)
+                bool search=now-m_LastAssist>=.033f;
+                if(search)m_LastAssist=now;
+                for(int ring=1;search&&ring<=2&&best==null;ring++)
                 {
                     float r=Mathf.Tan(radius*ring*.5f*Mathf.Deg2Rad);
                     UnityEngine.UI.Button first=null;Ray firstRay=ray;bool ambiguous=false;
