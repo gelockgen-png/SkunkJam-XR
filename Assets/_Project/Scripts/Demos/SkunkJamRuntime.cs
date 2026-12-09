@@ -14,7 +14,8 @@ namespace CardboardXR.Demos
         public string ProfileName=>Profiles[Profile];
         public float FPS {get;private set;}
         public string ThermalLabel=>ThermalNames[Mathf.Clamp(thermal,0,3)];
-        public bool Occlusion {get;private set;}=true;
+        public bool Occlusion {get;private set;}=false;
+        public bool DepthBudgetAvailable=>!throttled&&Profile!=0;
         public bool NativeScanActive {get;set;}
         int thermal, applied=-1;
         float nextCheck, accumulated, coolSince=-1;
@@ -27,7 +28,7 @@ namespace CardboardXR.Demos
         {
             Instance=this;
             Profile=Mathf.Clamp(PlayerPrefs.GetInt("SkunkJam.Profile",1),0,2);
-            Occlusion=PlayerPrefs.GetInt("SkunkJam.V005.Occlusion",1)!=0;
+            Occlusion=PlayerPrefs.GetInt("SkunkJam.V006.Occlusion",0)!=0;
         }
         void Start()
         {
@@ -41,7 +42,7 @@ namespace CardboardXR.Demos
         }
         public void ToggleOcclusion()
         {
-            Occlusion=!Occlusion;PlayerPrefs.SetInt("SkunkJam.V005.Occlusion",Occlusion?1:0);
+            Occlusion=!Occlusion;PlayerPrefs.SetInt("SkunkJam.V006.Occlusion",Occlusion?1:0);
             CoreServices.Instance?.Passthrough.SetDepthEnabled(Occlusion);
         }
         void Apply()
