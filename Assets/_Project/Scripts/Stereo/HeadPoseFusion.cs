@@ -111,8 +111,9 @@ namespace CardboardXR.Stereo
 
         // Where ARCore's session space sits in the world, for placing what ARCore detects, such as
         // planes.
+        public Vector3 ArenaOffset { get; set; }
         public Pose SessionToWorld => new(
-            m_RecenterRotation * (m_ArOffset - m_RecenterPivot) + Vector3.up * m_HeightOffset, m_RecenterRotation);
+            m_RecenterRotation * (m_ArOffset - m_RecenterPivot) + Vector3.up * m_HeightOffset + ArenaOffset, m_RecenterRotation);
 
         // The eyes' position in ARCore's session space.
         public Vector3 EyesInSession => m_LastEyes - m_ArOffset;
@@ -257,7 +258,7 @@ namespace CardboardXR.Stereo
 
             UpdateHeightOffset();
             transform.SetPositionAndRotation(
-                m_RecenterRotation * (eyes - m_RecenterPivot) + Vector3.up * m_HeightOffset, m_RecenterRotation * rotation);
+                m_RecenterRotation * (eyes - m_RecenterPivot) + Vector3.up * m_HeightOffset + ArenaOffset, m_RecenterRotation * rotation);
             // Kept fused while AR has lost track, so the view doesn't freeze.
             if (FollowPose != null && IsArTracking)
                 transform.SetPositionAndRotation(FollowPose.position, FollowPose.rotation);

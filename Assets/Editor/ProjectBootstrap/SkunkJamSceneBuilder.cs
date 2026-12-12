@@ -66,17 +66,18 @@ namespace ProjectBootstrap
         static void BuildArena(Transform parent)
         {
             // Original authored models: 7.2 m x 7.2 m warehouse gallery, no gameplay or weapons.
-            for(int x=-1;x<=1;x++)for(int z=-1;z<=1;z++)
+            for(int x=-3;x<=3;x++)for(int z=-2;z<=2;z++)
             {
                 Put("V2_Warehouse_Floor_240",parent,x*2.4f,0,z*2.4f);
                 Put("V2_Warehouse_Ceiling_240",parent,x*2.4f,3.6f,z*2.4f);
             }
-            for(int i=-1;i<=1;i++)
-            {
-                Put("V2_Warehouse_Wall_240",parent,i*2.4f,0,-3.6f);
-                Put("V2_Warehouse_Wall_240",parent,i*2.4f,0,3.6f,180);
-                Put("V2_Warehouse_Wall_240",parent,-3.6f,0,i*2.4f,90);
-                Put("V2_Warehouse_Wall_240",parent,3.6f,0,i*2.4f,-90);
+            for(int i=-3;i<=3;i++){
+                Put("V2_Warehouse_Wall_240",parent,i*2.4f,0,-6);
+                Put("V2_Warehouse_Wall_240",parent,i*2.4f,0,6,180);
+            }
+            for(int i=-2;i<=2;i++){
+                Put("V2_Warehouse_Wall_240",parent,-8.4f,0,i*2.4f,90);
+                Put("V2_Warehouse_Wall_240",parent,8.4f,0,i*2.4f,-90);
             }
             Put("V2_Room_Open_Booth",parent,-1.9f,0,1.7f);
             Put("V2_Wall_OSB_Doorway",parent,1.7f,0,1.7f);
@@ -87,7 +88,16 @@ namespace ProjectBootstrap
             Put("V2_Storage_Box_Large",parent,2.15f,0,2.4f);
             Put("V2_Drum_Blue",parent,2.8f,0,-2.4f);
             Put("V2_Folding_Table",parent,-2.6f,0,-2.35f);
-            for(int z=-1;z<=1;z++)Put("V2_Warehouse_Light",parent,0,3.48f,z*2.4f);
+            // Expand the original authored exhibit without replacing its central pieces.
+            Put("V2_Room_Open_Booth",parent,-5.7f,0,2.6f);
+            Put("V2_Wall_OSB_Doorway",parent,-4.8f,0,-.5f,90);
+            Put("V2_Wall_OSB_Window",parent,-4.8f,0,-2.9f,90);
+            Put("V2_Wall_OSB_240",parent,4.8f,0,2.4f,90);
+            Put("V2_Wall_OSB_Doorway",parent,4.8f,0,0,90);
+            Put("V2_Wall_OSB_Window",parent,4.8f,0,-2.4f,90);
+            Put("V2_Plywood_Bench",parent,6.6f,0,3.6f);
+            Put("V2_Storage_Box_Large",parent,-6.3f,0,-3.7f);
+            for(int x=-2;x<=2;x+=2)for(int z=-2;z<=2;z+=2)Put("V2_Warehouse_Light",parent,x*2.4f,3.48f,z*2.4f);
         }
         static void Put(string name,Transform parent,float x,float y,float z,float yaw=0)
         {

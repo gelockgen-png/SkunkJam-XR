@@ -12,32 +12,33 @@ namespace CardboardXR.Demos {
     // Lives in the original Unity arena. Never drives or replaces the head pose or lens compositor.
     public sealed class SkunkJamArenaPlay : MonoBehaviour {
         CoreServices core; Transform environment,player,viewItem,mag,slide,effect,grip,support;
-        RectTransform hud,menu; TMP_Text readout; readonly int[] packet=new int[12];
+        RectTransform hud,menu,quick; TMP_Text readout,selection; Action exitArena,apps; readonly SJControllerFusion tracking=new(); readonly RaycastHit[] castHits=new RaycastHit[48]; readonly Collider[] overlapHits=new Collider[48]; bool quickOpen,stickLatched,clickHeld,clickLong; float clickStart; int selected; Action[] actions; string[] labels; readonly int[] packet=new int[12];
         readonly List<Material> materials=new(); readonly List<Mesh> meshes=new(); readonly List<Transform> targets=new();
         Avatar avatar; AudioSource audioSource; AudioClip click; LineRenderer line; Material sharedTint;
         Vector3 baseFeet,initialHead; Quaternion bodyYaw=Quaternion.identity,visualRotation=Quaternion.identity;
-        bool running,primed,flip,compact=true,visualIMU; int presses,clicks,lastSeq,ammo=24,score;
-        float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend; Vector3 gyroBias; int biasSamples; Vector3 magHome,slideHome; float nextHud;
+        bool running,primed,flip,compact=true; int presses,clicks,lastSeq,ammo=24,score;
+        float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend;  Vector3 magHome,slideHome; float nextHud;
         public bool Paused {get;set;}
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] static extern void SJGameStart();
         [DllImport("__Internal")] static extern void SJGameStop();
         [DllImport("__Internal")] static extern int SJGameRead([Out]int[] values);
 #endif
-        public void Begin(CoreServices services,Transform original,Action openMenu) {
+        public void Begin(CoreServices services,Transform original,Action openMenu,Action exit,Action back) {
             if(original==null){Debug.LogError("Original arena missing.");return;}
-            core=services;environment=original;initialHead=core.Head.position;
+            core=services;environment=original;exitArena=exit;apps=back;core.Fusion.ArenaOffset=Vector3.zero;initialHead=core.Head.position;
             baseFeet=new Vector3(initialHead.x,environment.position.y,initialHead.z);
             bodyYaw=Heading();HandJointsView.ArenaSuppress=true;
             player=new GameObject("First person avatar").transform;player.SetParent(transform,false);player.position=baseFeet;player.rotation=bodyYaw;
             avatar=LoadAvatar(player);viewItem=new GameObject("Virtual game prop").transform;viewItem.SetParent(transform,false);viewItem.localScale=Vector3.one*.78f;
             Physics.SyncTransforms();BuildModel();BuildTargets();
-            hud=M3.Canvas("Arena game HUD",core.Head,new Vector2(225,90),.85f,new Color(.055f,.07f,.09f,.84f),14);
+            hud=M3.Canvas("Arena game HUD",core.Head,new Vector2(240,118),.85f,new Color(.055f,.07f,.09f,.84f),14);
             hud.localPosition=new Vector3(-.25f,.17f,.86f);
-            readout=M3.Text("Game state",hud,"CONTROLLER …",M3Theme.Type.BodyMedium,Vector2.zero,new Vector2(212,80),Color.white);
+            readout=M3.Text("Game state",hud,"CONTROLLER …",M3Theme.Type.BodyMedium,Vector2.zero,new Vector2(228,106),Color.white);
             menu=M3.Canvas("Arena settings HUD",core.Head,new Vector2(106,64),.85f,new Color(.055f,.07f,.09f,.82f),14);
             menu.localPosition=new Vector3(.27f,.17f,.86f);menu.gameObject.AddComponent<GazeCanvas>();
-            M3.Button("Menu",menu,"MENU",M3Button.Variant.Tonal,Vector2.zero,()=>openMenu(),width:98);
+            M3.Button("Menu",menu,"MENU",M3Button.Variant.Tonal,Vector2.zero,()=>OpenMenu(),width:98);
+            BuildQuickMenu();tracking.Start();
             audioSource=gameObject.AddComponent<AudioSource>();audioSource.playOnAwake=false;audioSource.spatialBlend=0;audioSource.volume=.25f;
             click=AudioClip.Create("Synthetic game click",2400,1,24000,false);var samples=new float[2400];var rng=new System.Random(19);
             for(int i=0;i<samples.Length;i++)samples[i]=((float)rng.NextDouble()*2-1)*Mathf.Exp(-i/240f)*.32f;
@@ -85,23 +86,23 @@ namespace CardboardXR.Demos {
         }
         public void ChangeModel(){if(!running)return;compact=!compact;BuildModel();}
         public void FlipY(){flip=!flip;}
-        public void ResetGrip(){visualRotation=Quaternion.identity;gyroBias=Vector3.zero;biasSamples=0;}
-        public string ToggleIMU(){visualIMU=!visualIMU;ResetGrip();return visualIMU?"Experimental visual rotation • reset grip at rest":"Stable head-relative virtual model";}
+        public void ResetGrip(){tracking.Reset();}
+        public string ToggleIMU()=>tracking.Toggle();
         public void ResetScore(){score=0;ammo=24;reloadUntil=0;foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
         bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
         bool Blocked(Vector3 delta) {
             if(delta.sqrMagnitude<.000001f)return false;
             Vector3 a=baseFeet+Vector3.up*.31f,b=baseFeet+Vector3.up*1.10f;
-            foreach(var hit in Physics.CapsuleCastAll(a,b,.25f,delta.normalized,delta.magnitude+.012f,~0,QueryTriggerInteraction.Ignore))if(EnvCollider(hit.collider))return true;
-            foreach(var c in Physics.OverlapCapsule(a+delta,b+delta,.25f,~0,QueryTriggerInteraction.Ignore))if(EnvCollider(c))return true;
+            int n=Physics.CapsuleCastNonAlloc(a,b,.25f,delta.normalized,castHits,delta.magnitude+.012f,~0,QueryTriggerInteraction.Ignore);for(int i=0;i<n;i++)if(EnvCollider(castHits[i].collider))return true;if(n==castHits.Length)return true;
+            n=Physics.OverlapCapsuleNonAlloc(a+delta,b+delta,.25f,overlapHits,~0,QueryTriggerInteraction.Ignore);for(int i=0;i<n;i++)if(EnvCollider(overlapHits[i]))return true;if(n==overlapHits.Length)return true;
             return false;
         }
         float Walk(Vector3 d){
             float distance=0;
-            // The entire scene translates opposite virtual locomotion. Original head pose remains untouched.
+            // Static original environment; only a separate joystick offset is added after original headset fusion.
             Vector3 x=new Vector3(d.x,0,0),z=new Vector3(0,0,d.z);
-            if(!Blocked(x)){environment.position-=x;Physics.SyncTransforms();distance+=x.magnitude;}
-            if(!Blocked(z)){environment.position-=z;Physics.SyncTransforms();distance+=z.magnitude;}return distance;
+            if(!Blocked(x)){baseFeet+=x;core.Fusion.ArenaOffset+=x;distance+=x.magnitude;}
+            if(!Blocked(z)){baseFeet+=z;core.Fusion.ArenaOffset+=z;distance+=z.magnitude;}return distance;
         }
         void Update(){
             if(!running||core==null)return;
@@ -109,20 +110,24 @@ namespace CardboardXR.Demos {
 #if UNITY_IOS && !UNITY_EDITOR
             live=SJGameRead(packet)==1;
 #endif
-            if(!live)primed=false;
+            tracking.Tick(core.Fusion,packet,live,Neutral());
+            if(!live){primed=false;clickHeld=false;clickLong=false;stickLatched=true;}
             if(live){
-                if(!primed){presses=packet[10];clicks=packet[11];lastSeq=packet[0];primed=true;}
-                if(!Paused){
-                    Vector2 stick=new Vector2(packet[1]/1000f,(flip?1:-1)*packet[2]/1000f);
-                    float length=stick.magnitude;if(length>.17f){stick=stick.normalized*Mathf.Clamp01((length-.17f)/.83f);walked=Walk(Heading()*new Vector3(stick.x,0,stick.y)*1.45f*Mathf.Min(Time.unscaledDeltaTime,.04f));}
-                    if(packet[10]!=presses)Pulse();if(packet[11]!=clicks)Reload();
-                    int gap=(packet[0]-lastSeq)&65535;
-                    if(visualIMU&&(packet[3]&4)!=0&&gap>0&&gap<=4){
-                        // Optional game-only rotation preview. No absolute position is inferred from an IMU.
-                        Vector3 gyro=new Vector3(packet[4],-packet[5],-packet[6])/131f;
-                        if(biasSamples<25){if(gyro.magnitude<8){gyroBias=(gyroBias*biasSamples+gyro)/(biasSamples+1);biasSamples++;}}
-                        else{Vector3 step=(gyro-gyroBias)*(.02f*gap);if(step.magnitude>.025f&&step.magnitude<25)visualRotation=Quaternion.RotateTowards(Quaternion.identity,visualRotation*Quaternion.Euler(step),35f);}
-                    }
+                bool aEdge=primed&&packet[10]!=presses,held=(packet[3]&2)!=0;
+                if(!primed){presses=packet[10];clicks=packet[11];primed=true;clickHeld=held;clickLong=held;clickStart=Time.unscaledTime;stickLatched=true;}
+                if(held&&!clickHeld){clickStart=Time.unscaledTime;clickLong=false;}
+                if(held&&!clickLong&&Time.unscaledTime-clickStart>=.45f){clickLong=true;if(quickOpen)CloseMenu();else OpenMenu();}
+                if(!held&&clickHeld&&!clickLong){if(quickOpen)CloseMenu();else if(!Paused)Reload();}
+                clickHeld=held;
+                Vector2 stick=new Vector2(packet[1]/1000f,(flip?1:-1)*packet[2]/1000f);
+                float length=stick.magnitude;
+                if(quickOpen){
+                    if(length<.23f)stickLatched=false;
+                    if(!stickLatched&&Mathf.Abs(stick.y)>.58f){selected=(selected+(stick.y>0?-1:1)+actions.Length)%actions.Length;stickLatched=true;RefreshMenu();}
+                    if(aEdge)actions[selected]();
+                }else if(!Paused&&!held){
+                    if(length>.17f){stick=stick.normalized*Mathf.Clamp01((length-.17f)/.83f);walked=Walk(Heading()*new Vector3(stick.x,0,stick.y)*1.45f*Mathf.Min(Time.unscaledDeltaTime,.04f));}
+                    if(aEdge)Pulse();
                 }
                 presses=packet[10];clicks=packet[11];lastSeq=packet[0];
             }
@@ -132,11 +137,11 @@ namespace CardboardXR.Demos {
             if(mag!=null)mag.localPosition=magHome+Vector3.down*(reloadUntil>0?.16f*Mathf.Sin(Mathf.Clamp01((reloadUntil-t)/.6f)*Mathf.PI):0);
             if(slide!=null)slide.localPosition=slideHome+Vector3.back*(.026f*Mathf.Clamp01(1-(t-shotTime)/.10f));
             if(line!=null&&t-shotTime>.08f)line.enabled=false;
-            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?"● CONNECTED":"○ CONTROLLER")+"  /  "+(compact?"ARP":"AR")+"\n"+(reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000");}
+            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?"● CONNECTED":"○ CONTROLLER")+"  /  "+(compact?"ARP":"AR")+"\n"+(reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000")+"\n"+tracking.State;}
         }
         void Reload(){if(reloadUntil<=0)reloadUntil=Time.unscaledTime+.6f;}
         void Pulse(){
-            float now=Time.unscaledTime;if(Paused||effect==null||now<nextPulse||reloadUntil>0||ammo<=0)return;
+            float now=Time.unscaledTime;if(Paused||quickOpen||effect==null||now<nextPulse||reloadUntil>0||ammo<=0)return;
             nextPulse=now+.15f;shotTime=now;ammo--;audioSource.PlayOneShot(click);
             // Fictional game scene only. Only virtual scene objects participate in scoring.
             Vector3 start=effect.position,dir=viewItem.forward,end=start+dir*16;float nearest=16;Transform hitTarget=null;
@@ -148,11 +153,29 @@ namespace CardboardXR.Demos {
             if(!running||core==null||player==null)return;
             // The original gyro/ARKit fusion remains the only authority over the camera.
             bodyYaw=Quaternion.Slerp(bodyYaw,Heading(),1-Mathf.Exp(-Time.unscaledDeltaTime*7));player.SetPositionAndRotation(baseFeet,bodyYaw);
-            Quaternion q=core.Head.rotation*(visualIMU?visualRotation:Quaternion.identity);
-            Vector3 goal=core.Head.position+core.Head.rotation*new Vector3(.07f,-.27f,.17f);
-            // Stable camera-relative representation; no separate AR camera or scene reorientation.
-            viewItem.SetPositionAndRotation(goal,q);
-            if(avatar!=null&&grip!=null&&support!=null)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);
+            Pose pose=Neutral();
+            bool tracked=tracking.TryPose(core.Fusion,out var fused);if(tracked)pose=fused;
+            bool visible=tracked||!tracking.Calibrated||!tracking.Enabled;
+            if(viewItem.gameObject.activeSelf!=visible)viewItem.gameObject.SetActive(visible);
+            if(visible)viewItem.SetPositionAndRotation(pose.position,pose.rotation);
+            if(avatar!=null&&grip!=null&&support!=null&&visible)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);
+        }
+        Pose Neutral()=>new Pose(core.Head.position+core.Head.rotation*new Vector3(.07f,-.27f,.17f),core.Head.rotation);
+        void BuildQuickMenu(){
+            labels=new[]{"Resume","Change virtual model","Recenter controller","IMU axis preset","Flip joystick Y","Tracking mode","Reset score","Passthrough","Back to apps"};
+            actions=new Action[]{CloseMenu,()=>{ChangeModel();RefreshMenu();},()=>{ResetGrip();CloseMenu();},()=>{tracking.CycleAxes();CloseMenu();},()=>{FlipY();RefreshMenu();},()=>{ToggleIMU();RefreshMenu();},()=>{ResetScore();CloseMenu();},()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
+            quick=M3.Canvas("Arena controller menu",core.Head,new Vector2(340,390),.85f,new Color(.045f,.06f,.08f,.96f),22);
+            quick.localPosition=new Vector3(0,0,.94f);
+            selection=M3.Text("Selected",quick,"",M3Theme.Type.BodyMedium,new Vector2(0,0),new Vector2(310,365),Color.white);
+            quick.gameObject.SetActive(false);
+        }
+        public void OpenMenu(){if(!running||quick==null)return;quickOpen=true;selected=0;stickLatched=true;quick.gameObject.SetActive(true);RefreshMenu();}
+        void CloseMenu(){quickOpen=false;if(quick!=null)quick.gameObject.SetActive(false);}
+        void RefreshMenu(){
+            if(selection==null)return;
+            string text="QUICK SETTINGS\n\n";
+            for(int i=0;i<labels.Length;i++)text+=(i==selected?"<color=#71D7F2>▶ "+labels[i]+"</color>":"    "+labels[i])+"\n";
+            selection.text=text+"\nStick ↑↓   Button select";
         }
         sealed class Avatar {
             public Transform[] bones;public Vector3[] rest;public Transform root;
@@ -194,7 +217,7 @@ namespace CardboardXR.Demos {
             }catch(Exception e){Debug.LogError("Rook mesh import failed: "+e);return null;}
         }
         public void End(){
-            if(!running)return;running=false;HandJointsView.ArenaSuppress=false;
+            if(!running)return;running=false;HandJointsView.ArenaSuppress=false;tracking.Stop();if(core!=null)core.Fusion.ArenaOffset=Vector3.zero;if(quick)Destroy(quick.gameObject);
 #if UNITY_IOS && !UNITY_EDITOR
             SJGameStop();
 #endif

@@ -69,7 +69,7 @@ namespace CardboardXR.Demos
                     MakePanel("SKUNKJAM / ARENA","Game settings • seated virtual play");
                     if(EnvironmentRoot!=null)EnvironmentRoot.position=core.Head.position+new Vector3(0,-1.35f,1.5f);
                     arena=gameObject.AddComponent<SkunkJamArenaPlay>();
-                    arena.Begin(core,EnvironmentRoot,RecallPanel);
+                    arena.Begin(core,EnvironmentRoot,RecallPanel,ExitArena,()=>core.Demos.ExitToLobby());
                     Add("Resume",0,0,()=>M3Fade.Hide(panel.gameObject)); Add("Change model",1,0,arena.ChangeModel);
                     Add("Flip joystick Y",0,1,arena.FlipY); Add("Reset grip",1,1,arena.ResetGrip);
                     Add("Visual IMU",0,2,()=>Message(arena.ToggleIMU())); Add("Reset score",1,2,arena.ResetScore);
@@ -133,7 +133,7 @@ namespace CardboardXR.Demos
         }
         bool hiddenByDock;
         void OnDockChanged(bool open){arenaDock=open;if(panel==null)return;if(open){hiddenByDock=M3Fade.IsShown(panel.gameObject);M3Fade.Hide(panel.gameObject);}else if(hiddenByDock){hiddenByDock=false;M3Fade.Show(panel.gameObject);}}
-        void RecallPanel(){if(panel!=null){PlacePanel();M3Fade.Show(panel.gameObject);}}
+        void RecallPanel(){if(arena!=null){arena.OpenMenu();return;}if(panel!=null){PlacePanel();M3Fade.Show(panel.gameObject);}}
         float panelZoom=-1f,offscreenSince=-1f;
         void FitPanel()
         {
