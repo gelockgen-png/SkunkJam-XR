@@ -16,6 +16,7 @@ test -x "$APP/$EXE"
 # Extract only the original exported app entry source and header files; do not build Unity.
 python3 "$ROOT/Tools/extract_v010_entry.py" "$WORK/export/SkunkJam-iOS.zip" "$WORK/export/src"
 SRC="$WORK/export/src"
+python3 "$ROOT/Tools/patch_v010_launch.py" "$SRC/MainApp/main.mm"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 cd "$ROOT"
 echo "::group::Build AprilTag arm64 library"
@@ -31,7 +32,7 @@ echo "::endgroup::"
 echo "::group::Compile Unity app entry and relink"
 # Use the same exported entry point, bundle identity, and already compiled Unity engine.
 xcrun --sdk iphoneos clang++ "${COMMON[@]}" -std=c++17 -fobjc-arc \
-  -I "$SRC" -I "$SRC/Classes" -I "$SRC/MainApp" -I "$SRC/Libraries" \
+  -I "$ROOT/Tools" -I "$SRC" -I "$SRC/Classes" -I "$SRC/MainApp" -I "$SRC/Libraries" \
   -F "$APP/Frameworks" -c "$SRC/MainApp/main.mm" -o "$WORK/obj/main.o"
 xcrun --sdk iphoneos clang++ "${COMMON[@]}" "$WORK"/obj/*.o \
   Assets/Plugins/iOS/libSkunkJamAprilTag.a \
