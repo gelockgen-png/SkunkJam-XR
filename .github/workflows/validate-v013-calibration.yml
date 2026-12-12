@@ -1,0 +1,31 @@
+name: V013 native optical validation
+on:
+  push:
+    branches: [skunkjam-v013-calibration]
+    paths:
+      - 'Assets/_Project/Scripts/Demos/SJStickCalibration.cs'
+      - 'Assets/_Project/Scripts/Demos/SJControllerFusion.cs'
+      - 'Assets/_Project/Scripts/Demos/SkunkJamArenaPlay.cs'
+      - 'Assets/Plugins/iOS/SkunkJamTagLab.m'
+      - 'Assets/Plugins/iOS/SkunkJamInputLab.m'
+      - 'Tools/patch_v012_optical.rb'
+      - '.github/workflows/validate-v013-calibration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native optical and BLE bridge
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for name in SkunkJamTagLab SkunkJamInputLab; do
+            xcrun --sdk iphoneos clang -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -c "Assets/Plugins/iOS/$name.m" -o "$RUNNER_TEMP/$name.o"
+          done
+          ruby -c Tools/patch_v012_optical.rb
+          bash -n Tools/build_apriltag_ios.sh
+          xcrun nm "$RUNNER_TEMP/SkunkJamTagLab.o" | grep SJOptical
