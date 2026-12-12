@@ -45,7 +45,7 @@ namespace CardboardXR.Hands
         void LateUpdate()
         {
             // Only shown on something the hand could take, so it reads as "this is what a pinch gets".
-            var shown = m_Rig.IsActive && m_Rig.HasGrabTarget;
+            var shown = !HandJointsView.ArenaSuppress && m_Rig.IsActive && m_Rig.HasGrabTarget;
             m_Cursor.enabled = shown;
             if (!shown)
                 return;

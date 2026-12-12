@@ -1,0 +1,202 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using CardboardXR.Hands;
+using CardboardXR.Interaction;
+using CardboardXR.UI;
+using UnityEngine;
+using UnityEngine.Rendering;
+using TMPro;
+namespace CardboardXR.Demos {
+    // Lives in the original Unity arena. Never drives or replaces the head pose or lens compositor.
+    public sealed class SkunkJamArenaPlay : MonoBehaviour {
+        CoreServices core; Transform environment,player,viewItem,mag,slide,effect,grip,support;
+        RectTransform hud,menu; TMP_Text readout; readonly int[] packet=new int[12];
+        readonly List<Material> materials=new(); readonly List<Mesh> meshes=new(); readonly List<Transform> targets=new();
+        Avatar avatar; AudioSource audioSource; AudioClip click; LineRenderer line; Material sharedTint;
+        Vector3 baseFeet,initialHead; Quaternion bodyYaw=Quaternion.identity,visualRotation=Quaternion.identity;
+        bool running,primed,flip,compact=true,visualIMU; int presses,clicks,lastSeq,ammo=24,score;
+        float nextPulse,reloadUntil,shotTime; Vector3 magHome,slideHome; float nextHud;
+        public bool Paused {get;set;}
+#if UNITY_IOS && !UNITY_EDITOR
+        [DllImport("__Internal")] static extern void SJGameStart();
+        [DllImport("__Internal")] static extern void SJGameStop();
+        [DllImport("__Internal")] static extern int SJGameRead([Out]int[] values);
+#endif
+        public void Begin(CoreServices services,Transform original,Action openMenu) {
+            if(original==null){Debug.LogError("Original arena missing.");return;}
+            core=services;environment=original;initialHead=core.Head.position;
+            baseFeet=new Vector3(initialHead.x,environment.position.y,initialHead.z);
+            bodyYaw=Heading();HandJointsView.ArenaSuppress=true;
+            player=new GameObject("First person avatar").transform;player.SetParent(transform,false);player.position=baseFeet;player.rotation=bodyYaw;
+            avatar=LoadAvatar(player);viewItem=new GameObject("Virtual game prop").transform;viewItem.SetParent(transform,false);
+            BuildModel();BuildTargets();
+            hud=M3.Canvas("Arena game HUD",core.Head,new Vector2(225,90),.85f,new Color(.055f,.07f,.09f,.84f),14);
+            hud.localPosition=new Vector3(-.25f,.17f,.86f);
+            readout=M3.Text("Game state",hud,"CONTROLLER …",M3Theme.Type.BodyMedium,Vector2.zero,new Vector2(212,80),Color.white);
+            menu=M3.Canvas("Arena settings HUD",core.Head,new Vector2(106,64),.85f,new Color(.055f,.07f,.09f,.82f),14);
+            menu.localPosition=new Vector3(.27f,.17f,.86f);menu.gameObject.AddComponent<GazeCanvas>();
+            M3.Button("Menu",menu,"MENU",M3Button.Variant.Tonal,Vector2.zero,()=>openMenu(),width:98);
+            audioSource=gameObject.AddComponent<AudioSource>();audioSource.playOnAwake=false;audioSource.spatialBlend=0;audioSource.volume=.25f;
+            click=AudioClip.Create("Synthetic game click",2400,1,24000,false);var samples=new float[2400];var rng=new System.Random(19);
+            for(int i=0;i<samples.Length;i++)samples[i]=((float)rng.NextDouble()*2-1)*Mathf.Exp(-i/240f)*.32f;
+            click.SetData(samples,0);
+            line=new GameObject("Virtual feedback trail").AddComponent<LineRenderer>();line.transform.SetParent(transform,false);line.useWorldSpace=true;line.positionCount=2;line.startWidth=.008f;line.endWidth=.002f;line.sharedMaterial=Tint(new Color(1,.65f,.22f));line.enabled=false;
+            running=true;
+#if UNITY_IOS && !UNITY_EDITOR
+            SJGameStart();
+#endif
+        }
+        Quaternion Heading(){Vector3 f=Vector3.ProjectOnPlane(core.Head.forward,Vector3.up);return f.sqrMagnitude>.01f?Quaternion.LookRotation(f,Vector3.up):bodyYaw;}
+        Material Tint(Color c) {
+            var shader=Shader.Find("Universal Render Pipeline/Unlit");var mat=new Material(shader);mat.SetColor("_BaseColor",c);materials.Add(mat);return mat;
+        }
+        [Serializable] class ModelData { public PartData[] parts;public AnchorData[] anchors; }
+        [Serializable] class PartData {public string name;public float[] pivot;public MeshData[] meshes;}
+        [Serializable] class AnchorData {public string name;public float[] position;}
+        [Serializable] class MeshData {public float[] vertices,normals,color;public int[] triangles;public string name;}
+        static Vector3 V(float[] a,int i=0)=>new Vector3(a[i],a[i+1],a[i+2]);
+        static Vector3[] Vectors(float[] a){var v=new Vector3[a.Length/3];for(int i=0;i<v.Length;i++)v[i]=V(a,i*3);return v;}
+        void BuildModel() {
+            foreach(Transform child in viewItem) {child.gameObject.SetActive(false);Destroy(child.gameObject);}
+            mag=slide=effect=grip=support=null;
+            var data=Resources.Load<TextAsset>(compact?"SJGame/AR_Compact":"SJGame/AR_Standard");
+            if(data==null){Debug.LogError("Missing virtual game art");return;}
+            var m=JsonUtility.FromJson<ModelData>(data.text);
+            foreach(var part in m.parts) {
+                var p=new GameObject(part.name).transform;p.SetParent(viewItem,false);p.localPosition=V(part.pivot);
+                if(part.name=="MagazineVisual"){mag=p;magHome=p.localPosition;}if(part.name=="SlideVisual"){slide=p;slideHome=p.localPosition;}
+                foreach(var md in part.meshes) {
+                    var go=new GameObject(md.name);go.transform.SetParent(p,false);
+                    var mesh=new Mesh();mesh.vertices=Vectors(md.vertices);mesh.normals=Vectors(md.normals);mesh.triangles=md.triangles;mesh.RecalculateBounds();meshes.Add(mesh);
+                    go.AddComponent<MeshFilter>().sharedMesh=mesh;var mr=go.AddComponent<MeshRenderer>();mr.sharedMaterial=Tint(new Color(md.color[0],md.color[1],md.color[2],md.color[3]));mr.shadowCastingMode=ShadowCastingMode.Off;
+                }
+            }
+            foreach(var a in m.anchors){var p=new GameObject(a.name).transform;p.SetParent(viewItem,false);p.localPosition=V(a.position);
+                if(a.name=="GripAnchor")grip=p;if(a.name=="SupportHandAnchor")support=p;if(a.name=="EffectAnchor")effect=p;}
+        }
+        void BuildTargets(){
+            sharedTint=Tint(new Color(.12f,.72f,.85f));
+            foreach(var p in new[]{new Vector3(0,1.2f,2.65f),new Vector3(-.7f,1.15f,1.25f),new Vector3(2.7f,1.1f,-1.6f)}) {
+                var go=GameObject.CreatePrimitive(PrimitiveType.Cylinder);go.name="Virtual score target";go.transform.SetParent(environment,false);go.transform.localPosition=p;go.transform.localRotation=Quaternion.Euler(90,0,0);go.transform.localScale=new Vector3(.35f,.035f,.35f);go.GetComponent<Renderer>().sharedMaterial=sharedTint;targets.Add(go.transform);
+            }
+        }
+        public void ChangeModel(){if(!running)return;compact=!compact;BuildModel();}
+        public void FlipY(){flip=!flip;}
+        public void ResetGrip(){visualRotation=Quaternion.identity;}
+        public string ToggleIMU(){visualIMU=!visualIMU;ResetGrip();return visualIMU?"Experimental visual rotation • reset grip at rest":"Stable head-relative virtual model";}
+        public void ResetScore(){score=0;ammo=24;reloadUntil=0;foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
+        bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
+        bool Blocked(Vector3 delta) {
+            if(delta.sqrMagnitude<.000001f)return false;
+            Vector3 a=baseFeet+Vector3.up*.31f,b=baseFeet+Vector3.up*1.10f;
+            foreach(var hit in Physics.CapsuleCastAll(a,b,.25f,delta.normalized,delta.magnitude+.012f,~0,QueryTriggerInteraction.Ignore))if(EnvCollider(hit.collider))return true;
+            return false;
+        }
+        void Walk(Vector3 d){
+            // The entire scene translates opposite virtual locomotion. Original head pose remains untouched.
+            Vector3 x=new Vector3(d.x,0,0),z=new Vector3(0,0,d.z);
+            if(!Blocked(x)){environment.position-=x;Physics.SyncTransforms();}
+            if(!Blocked(z)){environment.position-=z;Physics.SyncTransforms();}
+        }
+        void Update(){
+            if(!running||core==null)return;
+            bool live=false;
+#if UNITY_IOS && !UNITY_EDITOR
+            live=SJGameRead(packet)==1;
+#endif
+            if(!live)primed=false;
+            if(live){
+                if(!primed){presses=packet[10];clicks=packet[11];lastSeq=packet[0];primed=true;}
+                if(!Paused){
+                    Vector2 stick=new Vector2(packet[1]/1000f,(flip?1:-1)*packet[2]/1000f);
+                    float length=stick.magnitude;if(length>.17f){stick=stick.normalized*Mathf.Clamp01((length-.17f)/.83f);Walk(Heading()*new Vector3(stick.x,0,stick.y)*1.45f*Mathf.Min(Time.unscaledDeltaTime,.04f));}
+                    if(packet[10]!=presses)Pulse();if(packet[11]!=clicks)Reload();
+                    int gap=(packet[0]-lastSeq)&65535;
+                    if(visualIMU&&(packet[3]&4)!=0&&gap>0&&gap<=4){
+                        // Optional game-only rotation preview. No absolute position is inferred from an IMU.
+                        Vector3 step=new Vector3(packet[4],-packet[5],-packet[6])*(.02f*gap/131f);
+                        if(step.magnitude<25)visualRotation=Quaternion.RotateTowards(Quaternion.identity,visualRotation*Quaternion.Euler(step),35f);
+                    }
+                }
+                presses=packet[10];clicks=packet[11];lastSeq=packet[0];
+            }
+            float t=Time.unscaledTime;
+            if(reloadUntil>0&&t>=reloadUntil){reloadUntil=0;ammo=24;}
+            if(mag!=null)mag.localPosition=magHome+Vector3.down*(reloadUntil>0?.16f*Mathf.Sin(Mathf.Clamp01((reloadUntil-t)/.6f)*Mathf.PI):0);
+            if(slide!=null)slide.localPosition=slideHome+Vector3.back*(.026f*Mathf.Clamp01(1-(t-shotTime)/.10f));
+            if(line!=null&&t-shotTime>.08f)line.enabled=false;
+            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?"● CONNECTED":"○ CONTROLLER")+"  /  "+(compact?"ARP":"AR")+"\n"+(reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000");}
+        }
+        void Reload(){if(reloadUntil<=0)reloadUntil=Time.unscaledTime+.6f;}
+        void Pulse(){
+            float now=Time.unscaledTime;if(Paused||effect==null||now<nextPulse||reloadUntil>0||ammo<=0)return;
+            nextPulse=now+.15f;shotTime=now;ammo--;audioSource.PlayOneShot(click);
+            // Fictional game scene only. Only virtual scene objects participate in scoring.
+            Vector3 start=effect.position,dir=viewItem.forward,end=start+dir*16;float nearest=16;Transform hitTarget=null;
+            foreach(var hit in Physics.RaycastAll(start,dir,16,~0,QueryTriggerInteraction.Ignore))if(EnvCollider(hit.collider)&&hit.distance<nearest){nearest=hit.distance;end=hit.point;hitTarget=hit.collider.transform;}
+            if(hitTarget!=null&&targets.Contains(hitTarget)){score+=100;hitTarget.gameObject.SetActive(false);if(targets.TrueForAll(x=>!x.gameObject.activeSelf))foreach(var target in targets)target.gameObject.SetActive(true);}
+            line.SetPosition(0,start);line.SetPosition(1,end);line.enabled=true;
+        }
+        void LateUpdate(){
+            if(!running||core==null||player==null)return;
+            // The original gyro/ARKit fusion remains the only authority over the camera.
+            bodyYaw=Quaternion.Slerp(bodyYaw,Heading(),1-Mathf.Exp(-Time.unscaledDeltaTime*7));player.SetPositionAndRotation(baseFeet,bodyYaw);
+            Quaternion q=core.Head.rotation*(visualIMU?visualRotation:Quaternion.identity);
+            Vector3 goal=core.Head.position+core.Head.rotation*new Vector3(.15f,-.25f,.34f);
+            // Stable camera-relative representation; no separate AR camera or scene reorientation.
+            viewItem.SetPositionAndRotation(goal,q);
+            if(avatar!=null&&grip!=null&&support!=null)avatar.Pose(grip.position,support.position,bodyYaw);
+        }
+        sealed class Avatar {
+            public Transform[] bones;public Vector3[] rest;public Transform root;
+            public void Pose(Vector3 right,Vector3 left,Quaternion yaw){Arm(14,15,16,right,-1,yaw);Arm(6,7,8,left,1,yaw);}
+            void Arm(int upper,int lower,int hand,Vector3 target,float side,Quaternion yaw){
+                if(bones.Length<=hand)return;
+                var u=bones[upper];var l=bones[lower];var h=bones[hand];
+                u.localRotation=Quaternion.identity;l.localRotation=Quaternion.identity;h.localRotation=Quaternion.identity;
+                Vector3 a=u.position;float len1=Vector3.Distance(a,l.position),len2=Vector3.Distance(l.position,h.position);
+                Vector3 d=target-a;float distance=Mathf.Clamp(d.magnitude,.05f,len1+len2-.006f);if(d.sqrMagnitude<.001f)return;Vector3 direction=d.normalized;
+                Vector3 pole=Vector3.ProjectOnPlane(yaw*new Vector3(side*.7f,-1,-.12f),direction).normalized;
+                if(pole.sqrMagnitude<.01f)pole=Vector3.Cross(direction,Vector3.forward).normalized;
+                float x=(len1*len1-len2*len2+distance*distance)/(2*distance);float height=Mathf.Sqrt(Mathf.Max(0,len1*len1-x*x));
+                Vector3 elbow=a+direction*x+pole*height;Vector3 wrist=a+direction*distance;
+                u.rotation=Quaternion.FromToRotation(l.position-u.position,elbow-a)*u.rotation;
+                l.rotation=Quaternion.FromToRotation(h.position-l.position,wrist-l.position)*l.rotation;
+            }
+        }
+        Avatar LoadAvatar(Transform parent){
+            var asset=Resources.Load<TextAsset>("SJGame/RookSkin");var shader=Resources.Load<Shader>("SJGame/VertexSkin");
+            if(asset==null||shader==null){Debug.LogError("Original Rook asset or shader missing");return null;}
+            try{
+                using var reader=new BinaryReader(new MemoryStream(asset.bytes));
+                if(reader.ReadUInt32()!=0x31524a53)throw new Exception("Skin magic");
+                int n=reader.ReadInt32(),f=reader.ReadInt32(),count=reader.ReadInt32();if(n<=0||n>60000||f<=0||count!=21)throw new Exception("Skin counts");
+                var a=new Avatar{root=parent,bones=new Transform[count],rest=new Vector3[count]};
+                for(int i=0;i<count;i++){int p=reader.ReadInt32();Vector3 local=new Vector3(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle());a.rest[i]=local;var bone=new GameObject("Rook bone "+i).transform;bone.SetParent(p<0?parent:a.bones[p],false);bone.localPosition=local;a.bones[i]=bone;}
+                var vertices=new Vector3[n];var normals=new Vector3[n];var colors=new Color32[n];var weights=new BoneWeight[n];
+                for(int i=0;i<n;i++){
+                    vertices[i]=new Vector3(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle());normals[i]=new Vector3(reader.ReadSingle(),reader.ReadSingle(),reader.ReadSingle());
+                    colors[i]=new Color32(reader.ReadByte(),reader.ReadByte(),reader.ReadByte(),reader.ReadByte());
+                    weights[i]=new BoneWeight{boneIndex0=reader.ReadByte(),boneIndex1=reader.ReadByte(),boneIndex2=reader.ReadByte(),boneIndex3=reader.ReadByte(),weight0=reader.ReadSingle(),weight1=reader.ReadSingle(),weight2=reader.ReadSingle(),weight3=reader.ReadSingle()};
+                }
+                var indices=new int[f*3];for(int i=0;i<indices.Length;i++)indices[i]=reader.ReadInt32();
+                var mesh=new Mesh();mesh.vertices=vertices;mesh.normals=normals;mesh.colors32=colors;mesh.boneWeights=weights;mesh.triangles=indices;
+                var bind=new Matrix4x4[count];for(int i=0;i<count;i++)bind[i]=a.bones[i].worldToLocalMatrix*parent.localToWorldMatrix;mesh.bindposes=bind;mesh.RecalculateBounds();meshes.Add(mesh);
+                var skin=parent.gameObject.AddComponent<SkinnedMeshRenderer>();skin.sharedMesh=mesh;skin.bones=a.bones;skin.rootBone=a.bones[0];skin.localBounds=new Bounds(new Vector3(0,.85f,0),new Vector3(2,2.1f,2));skin.updateWhenOffscreen=true;skin.sharedMaterial=new Material(shader);materials.Add(skin.sharedMaterial);skin.shadowCastingMode=ShadowCastingMode.Off;
+                parent.localScale=Vector3.one*.80f;return a;
+            }catch(Exception e){Debug.LogError("Rook mesh import failed: "+e);return null;}
+        }
+        public void End(){
+            if(!running)return;running=false;HandJointsView.ArenaSuppress=false;
+#if UNITY_IOS && !UNITY_EDITOR
+            SJGameStop();
+#endif
+            if(hud)Destroy(hud.gameObject);if(menu)Destroy(menu.gameObject);
+            if(player)Destroy(player.gameObject);if(viewItem)Destroy(viewItem.gameObject);if(line)Destroy(line.gameObject);if(audioSource)Destroy(audioSource);if(click)Destroy(click);
+            foreach(var t in targets)if(t)Destroy(t.gameObject);foreach(var m in meshes)if(m)Destroy(m);foreach(var m in materials)if(m)Destroy(m);
+        }
+        void OnDestroy(){End();}
+    }
+}

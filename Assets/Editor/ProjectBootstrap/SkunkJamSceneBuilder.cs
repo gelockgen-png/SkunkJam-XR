@@ -50,6 +50,12 @@ namespace ProjectBootstrap
                 demo.EnvironmentRoot=env.transform;
                 env.transform.position=new Vector3(0,-1.35f,1.5f);
                 BuildArena(env.transform);
+                // The original exhibit meshes are the collision geometry, including open doorways.
+                foreach(var mf in env.GetComponentsInChildren<MeshFilter>())
+                {
+                    if(mf.name.Contains("Floor")||mf.name.Contains("Ceiling")||mf.name.Contains("Light"))continue;
+                    var collider=mf.gameObject.AddComponent<MeshCollider>();collider.sharedMesh=mf.sharedMesh;
+                }
                 RenderSettings.ambientMode=AmbientMode.Flat;
                 RenderSettings.ambientLight=new Color(.65f,.65f,.65f);
             }

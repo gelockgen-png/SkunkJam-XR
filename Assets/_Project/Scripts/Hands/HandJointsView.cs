@@ -12,6 +12,7 @@ namespace CardboardXR.Hands
     public class HandJointsView : MonoBehaviour
     {
         // URP's main color property.
+        public static bool ArenaSuppress { get; set; }
         static readonly int k_BaseColor = Shader.PropertyToID("_BaseColor");
         // After the transparent queue, which holds the room boundary's grid, so the grid, which
         // ignores depth, never covers the hand.
@@ -80,7 +81,7 @@ namespace CardboardXR.Hands
 
         void LateUpdate()
         {
-            SetShown(m_Tracker.IsTracking && !(m_Passthrough != null && m_Passthrough.IsOn));
+            SetShown(!ArenaSuppress && m_Tracker.IsTracking && !(m_Passthrough != null && m_Passthrough.IsOn));
             if (!m_Shown)
                 return;
             var joints = m_Tracker.Joints;

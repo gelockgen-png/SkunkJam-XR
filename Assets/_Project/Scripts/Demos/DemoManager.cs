@@ -53,7 +53,7 @@ namespace CardboardXR.Demos
             }
             m_DefaultPrefab = m_Core.Placer.ObjectPrefab;
             m_Core.Placer.ObjectPrefab = null;
-            var index = LaunchOptions.GetInt("demo", -1);
+            var index = LaunchOptions.GetInt("demo", m_Catalog.IndexOf("sj_arena"));
             if (m_Catalog.TryGet(index, out var entry))
             {
                 Debug.Log($"[Demos] Starting in demo {index} ({entry.Id}), from the launch option");

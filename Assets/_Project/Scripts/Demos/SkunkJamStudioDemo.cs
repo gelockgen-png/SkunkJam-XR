@@ -23,6 +23,7 @@ namespace CardboardXR.Demos
         public Transform EnvironmentRoot;
         public Material LineMaterial, CinemaMaterial;
         CoreServices core;
+        SkunkJamArenaPlay arena; bool arenaDock;
         RectTransform panel;
         TMP_Text status;
         Transform mapRoot, screenRoot;
@@ -65,9 +66,15 @@ namespace CardboardXR.Demos
             switch(Mode)
             {
                 case StudioMode.Arena:
-                    MakePanel("SKUNKJAM / ARENA","Seated environment preview. No real-world movement.");
+                    MakePanel("SKUNKJAM / ARENA","Game settings • seated virtual play");
                     if(EnvironmentRoot!=null)EnvironmentRoot.position=core.Head.position+new Vector3(0,-1.35f,1.5f);
-                    Add("Change view",0,0,NextArenaView); Add("Passthrough",1,0,ExitArena); break;
+                    arena=gameObject.AddComponent<SkunkJamArenaPlay>();
+                    arena.Begin(core,EnvironmentRoot,RecallPanel);
+                    Add("Resume",0,0,()=>M3Fade.Hide(panel.gameObject)); Add("Change model",1,0,arena.ChangeModel);
+                    Add("Flip joystick Y",0,1,arena.FlipY); Add("Reset grip",1,1,arena.ResetGrip);
+                    Add("Visual IMU",0,2,()=>Message(arena.ToggleIMU())); Add("Reset score",1,2,arena.ResetScore);
+                    Add("Passthrough",0,3,ExitArena); Add("Back to apps",1,3,()=>core.Demos.ExitToLobby());
+                    PlacePanel();panel.gameObject.SetActive(false);return;
                 case StudioMode.Room:
                     mapRoot=SkunkJamWorkspace.Instance!=null?SkunkJamWorkspace.Instance.GetRoomRoot():new GameObject("Room surface previews").transform;
                     if(SkunkJamWorkspace.Instance==null)mapRoot.SetParent(transform,false);
@@ -125,7 +132,7 @@ namespace CardboardXR.Demos
             return direction.sqrMagnitude<0.001f?Quaternion.identity:Quaternion.LookRotation(direction.normalized,Vector3.up);
         }
         bool hiddenByDock;
-        void OnDockChanged(bool open){if(panel==null)return;if(open){hiddenByDock=M3Fade.IsShown(panel.gameObject);M3Fade.Hide(panel.gameObject);}else if(hiddenByDock){hiddenByDock=false;M3Fade.Show(panel.gameObject);}}
+        void OnDockChanged(bool open){arenaDock=open;if(panel==null)return;if(open){hiddenByDock=M3Fade.IsShown(panel.gameObject);M3Fade.Hide(panel.gameObject);}else if(hiddenByDock){hiddenByDock=false;M3Fade.Show(panel.gameObject);}}
         void RecallPanel(){if(panel!=null){PlacePanel();M3Fade.Show(panel.gameObject);}}
         float panelZoom=-1f,offscreenSince=-1f;
         void FitPanel()
@@ -161,6 +168,7 @@ namespace CardboardXR.Demos
         {
 #if UNITY_IOS && !UNITY_EDITOR
             if(nativeScanning)return;
+            if(arena!=null)arena.Paused=arenaDock||(panel!=null&&panel.gameObject.activeSelf);
             if(SkunkJamRoomPlanSupported()==0){Message("RoomPlan needs LiDAR and iOS 16+.");return;}
             StartCoroutine(NativeScan());
 #else
@@ -443,6 +451,7 @@ namespace CardboardXR.Demos
         }
         public override void OnDemoExit(CoreServices services)
         {
+            if(arena!=null){arena.End();Destroy(arena);arena=null;}
             RestoreScan();
             if(core!=null&&core.Settings!=null){core.Settings.Recalled-=RecallPanel;core.Settings.OpenChanged-=OnDockChanged;}
             if(player!=null)player.Stop();
