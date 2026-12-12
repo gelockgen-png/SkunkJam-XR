@@ -26,7 +26,7 @@ namespace CardboardXR.Demos {
    SJOpticalStop();
 #endif
   }
-  public void Reset(){requested=true;calibrated=false;initialized=false;lastSerial=0;lastSeq=-1;biasCount=0;gyroBias=Vector3.zero;velocity=Vector3.zero;lastFix=-100;renderReady=false;imuPreviewReady=false;}
+  public void Reset(){requested=!calibrated;initialized=false;lastSerial=0;lastSeq=-1;biasCount=0;gyroBias=Vector3.zero;velocity=Vector3.zero;lastFix=-100;renderReady=false;imuPreviewReady=false;}
   public int AxisNumber=>axisPreset+1;
   public string CycleAxes(){BeginGuide();return GuidePrompt;}
   public string Toggle(){enabled=!enabled;Reset();return enabled?"Optical + IMU":"Head-relative preview";}
@@ -80,8 +80,9 @@ namespace CardboardXR.Demos {
    float stale=now-lastFix;
    State=Guiding?GuidePrompt:!calibrated?(mountingReady&&imu?"IMU ROTATION ONLY / FIND TAG":"FIND TAG / CALIBRATE"):stale<.18f?(imu&&mountingReady?"6DOF FUSED":"6DOF OPTICAL"):stale<.35f&&mountingReady?"IMU COAST":stale<.75f?"POSE HELD":"TAG LOST";
   }
+  public bool TryMarkerPose(HeadPoseFusion head,out Pose pose){pose=default;if(!enabled||!initialized||!head.IsArTracking||Time.unscaledTime-lastFix>.18f)return false;Pose w=head.SessionToWorld;pose=new Pose(w.position+w.rotation*position,w.rotation*rotation);return true;}
   public bool TryPose(HeadPoseFusion head,out Pose pose){
-   pose=default;if(!enabled||!HasPose){renderReady=false;return false;}
+   pose=default;if(!enabled||!HasPose||!head.IsArTracking){renderReady=false;return false;}
    Pose w=head.SessionToWorld;float age=Mathf.Clamp(Time.unscaledTime-lastFix,0,.065f);
    Vector3 p=position+(Time.unscaledTime-lastFix<.18f?velocity*age:Vector3.zero)+rotation*modelOffset;
    float now=Time.unscaledTime;float dt=Mathf.Clamp(now-renderAt,0,.05f);renderAt=now;

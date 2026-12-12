@@ -17,7 +17,7 @@ namespace CardboardXR.Demos {
         RectTransform hud,menu,quick; TMP_Text readout,selection; Action exitArena,apps; readonly SJControllerFusion tracking=new(); SJStickCalibration stickCal; readonly RaycastHit[] castHits=new RaycastHit[48]; readonly Collider[] overlapHits=new Collider[48]; bool quickOpen,stickLatched,clickHeld,clickLong,requestPulse,spawnReady; ScreenFade wallFade; M3Button[] menuButtons; float clickStart; int selected; string calMessage=""; float messageUntil; float heightOffset,reachOffset; Action[] actions; string[] labels; readonly int[] packet=new int[12];
         readonly List<Material> materials=new(); readonly List<Mesh> meshes=new(); readonly List<Transform> targets=new();
         Avatar avatar; AudioSource audioSource; AudioClip click; LineRenderer line; Material sharedTint;
-        Vector3 baseFeet,initialHead; Quaternion bodyYaw=Quaternion.identity;
+        Vector3 baseFeet,initialHead; Transform opticalMarker; bool markerMode=true; float visualBodyY; bool visualBodyReady; Quaternion bodyYaw=Quaternion.identity;
         bool running,primed,flip,compact=true; int presses,clicks,lastSeq,ammo=24,score;
         float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend;  Vector3 magHome,slideHome; float nextHud;
         public bool Paused {get;set;}
@@ -34,6 +34,7 @@ namespace CardboardXR.Demos {
             player=new GameObject("First person avatar").transform;player.SetParent(transform,false);player.position=baseFeet;player.rotation=bodyYaw;
             avatar=LoadAvatar(player);viewItem=new GameObject("Virtual game prop").transform;viewItem.SetParent(transform,false);viewItem.localScale=Vector3.one*.78f;
             Physics.SyncTransforms();BuildModel();BuildTargets();
+            opticalMarker=GameObject.CreatePrimitive(PrimitiveType.Cube).transform;opticalMarker.name="Measured optical controller reference";opticalMarker.SetParent(transform,false);opticalMarker.localScale=Vector3.one*.048f;Destroy(opticalMarker.GetComponent<Collider>());opticalMarker.GetComponent<Renderer>().sharedMaterial=Tint(new Color(.18f,.85f,.95f));opticalMarker.gameObject.SetActive(false);
             hud=M3.Canvas("Arena game HUD",core.Head,new Vector2(280,138),.85f,new Color(.055f,.07f,.09f,.84f),14);
             hud.localPosition=new Vector3(-.25f,.17f,.86f);
             readout=M3.Text("Game state",hud,"CONTROLLER …",M3Theme.Type.BodyMedium,Vector2.zero,new Vector2(268,126),Color.white);
@@ -90,7 +91,7 @@ namespace CardboardXR.Demos {
         }
         public void ChangeModel(){if(!running)return;compact=!compact;BuildModel();}
         public void FlipY(){flip=!flip;}
-        public void ResetGrip(){tracking.Reset();}
+        public void ResetGrip(){tracking.Reset();ShowMessage("Reacquiring marker; no head-relative snap");}
         public string ToggleIMU()=>tracking.Toggle();
         public void ResetScore(){score=0;ammo=24;reloadUntil=0;foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
         bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
@@ -157,7 +158,7 @@ namespace CardboardXR.Demos {
         }
         void Reload(){if(reloadUntil<=0)reloadUntil=Time.unscaledTime+.6f;}
         void Pulse(){
-            float now=Time.unscaledTime;if(Paused||quickOpen||viewItem==null||!viewItem.gameObject.activeSelf||effect==null||now<nextPulse||reloadUntil>0||ammo<=0)return;
+            float now=Time.unscaledTime;if(markerMode||Paused||quickOpen||viewItem==null||!viewItem.gameObject.activeSelf||effect==null||now<nextPulse||reloadUntil>0||ammo<=0)return;
             nextPulse=now+.15f;shotTime=now;ammo--;audioSource.PlayOneShot(click);
             // Fictional game scene only. Only virtual scene objects participate in scoring.
             Vector3 start=effect.position,dir=viewItem.forward,end=start+dir*16;float nearest=16;Transform hitTarget=null;
@@ -168,13 +169,18 @@ namespace CardboardXR.Demos {
         void LateUpdate(){
             if(!running||core==null||player==null)return;
             // The original gyro/ARKit fusion remains the only authority over the camera.
-            bodyYaw=Quaternion.Slerp(bodyYaw,Heading(),1-Mathf.Exp(-Time.unscaledDeltaTime*7));player.SetPositionAndRotation(baseFeet,bodyYaw);
+            bodyYaw=Quaternion.Slerp(bodyYaw,Heading(),1-Mathf.Exp(-Time.unscaledDeltaTime*7));
+            float desiredY=Mathf.Clamp(core.Head.position.y-1.35f,baseFeet.y-.65f,baseFeet.y+.08f);
+            if(!visualBodyReady){visualBodyY=desiredY;visualBodyReady=true;}else visualBodyY=Mathf.Lerp(visualBodyY,desiredY,1-Mathf.Exp(-Time.unscaledDeltaTime*12));
+            player.SetPositionAndRotation(new Vector3(baseFeet.x,visualBodyY,baseFeet.z),bodyYaw);
             Pose pose=Neutral();
             bool tracked=tracking.TryPose(core.Fusion,out var fused);if(tracked)pose=fused;else if(!tracking.Calibrated&&tracking.TryRotationPreview(core.Fusion,out var preview))pose.rotation=preview;
-            bool visible=tracked||!tracking.Calibrated||!tracking.Enabled;
+            bool measured=tracking.TryMarkerPose(core.Fusion,out var markerPose);
+            if(opticalMarker!=null){opticalMarker.gameObject.SetActive(markerMode&&measured);if(markerMode&&measured)opticalMarker.SetPositionAndRotation(markerPose.position,markerPose.rotation);}
+            bool visible=!markerMode&&(tracked||!tracking.Enabled);
             if(viewItem.gameObject.activeSelf!=visible)viewItem.gameObject.SetActive(visible);
             if(visible)viewItem.SetPositionAndRotation(pose.position,pose.rotation);
-            if(avatar!=null&&grip!=null&&support!=null&&visible)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);
+            if(avatar!=null){avatar.SetView(core.Head.position,visible);if(grip!=null&&support!=null&&visible)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);}
             if(requestPulse){requestPulse=false;Pulse();}
             UpdateWallFade();
         }
@@ -192,8 +198,8 @@ namespace CardboardXR.Demos {
         void ShowMessage(string message){calMessage=message;messageUntil=Time.unscaledTime+4;}
         void AdjustView(float h,float d){heightOffset=Mathf.Clamp(heightOffset+h,-.16f,.16f);reachOffset=Mathf.Clamp(reachOffset+d,-.12f,.18f);PlayerPrefs.SetFloat("SJ.ViewHeight",heightOffset);PlayerPrefs.SetFloat("SJ.ViewReach",reachOffset);PlayerPrefs.Save();ResetGrip();ShowMessage("Visual offset adjusted");RefreshMenu();}
         void BuildQuickMenu(){
-            labels=new[]{"Resume","Change model","Grip zero","IMU calibrate","Stick calibrate","Tracking mode","View higher","View lower","View farther","View closer","Reset score","Head zero","Passthrough","Back to apps"};
-            actions=new Action[]{CloseMenu,()=>{ChangeModel();RefreshMenu();},()=>{ResetGrip();CloseMenu();},()=>{tracking.BeginGuide();CloseMenu();},()=>{stickCal.Begin();flip=false;CloseMenu();},()=>{ToggleIMU();RefreshMenu();},()=>AdjustView(.025f,0),()=>AdjustView(-.025f,0),()=>AdjustView(0,.025f),()=>AdjustView(0,-.025f),()=>{ResetScore();CloseMenu();},()=>{core.Fusion.Recenter();ResetGrip();CloseMenu();},()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
+            labels=new[]{"Resume","Marker / preview","Reacquire tag","IMU calibrate","Stick calibrate","Tracking mode","View higher","View lower","View farther","View closer","Reset score","Head zero","Passthrough","Back to apps"};
+            actions=new Action[]{CloseMenu,()=>{markerMode=!markerMode;ShowMessage(markerMode?"Measured marker test":"Virtual model preview • alignment unverified");CloseMenu();},()=>{ResetGrip();CloseMenu();},()=>{tracking.BeginGuide();CloseMenu();},()=>{stickCal.Begin();flip=false;CloseMenu();},()=>{ToggleIMU();RefreshMenu();},()=>AdjustView(.025f,0),()=>AdjustView(-.025f,0),()=>AdjustView(0,.025f),()=>AdjustView(0,-.025f),()=>{ResetScore();CloseMenu();},()=>{core.Fusion.Recenter();ResetGrip();CloseMenu();},()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
             quick=M3.Canvas("Arena controller menu",core.Head,new Vector2(372,440),.85f,new Color(.045f,.06f,.08f,.96f),22);
             quick.localPosition=new Vector3(0,0,.94f);
             quick.gameObject.AddComponent<GazeCanvas>();
@@ -207,11 +213,12 @@ namespace CardboardXR.Demos {
         void CloseMenu(){quickOpen=false;if(quick!=null)quick.gameObject.SetActive(false);}
         void RefreshMenu(){
             if(selection==null)return;
-            selection.text="SETTINGS / "+(stickCal.Ready?"STICK CALIBRATED":"STICK DEFAULT");
+            selection.text=(markerMode?"MARKER TEST / ":"PREVIEW / ")+(stickCal.Ready?"STICK CALIBRATED":"STICK DEFAULT");
             for(int i=0;i<menuButtons.Length;i++)menuButtons[i].Selected=i==selected;
         }
         sealed class Avatar {
-            public Transform[] bones;public Vector3[] rest;public Transform root;
+            public Transform[] bones;public Vector3[] rest;public Transform root;public Material arms,legs;
+            public void SetView(Vector3 eye,bool visible){if(arms){arms.SetVector("_EyePosition",new Vector4(eye.x,eye.y,eye.z,1));arms.SetFloat("_PartVisible",visible?1:0);}if(legs){legs.SetVector("_EyePosition",new Vector4(eye.x,eye.y,eye.z,1));}}
             public void Pose(Vector3 right,Vector3 left,Quaternion yaw,float stride){bones[9].localRotation=Quaternion.Euler(stride,0,0);bones[17].localRotation=Quaternion.Euler(-stride,0,0);bones[10].localRotation=Quaternion.Euler(Mathf.Max(0,-stride)*.5f,0,0);bones[18].localRotation=Quaternion.Euler(Mathf.Max(0,stride)*.5f,0,0);Arm(14,15,16,right,1,yaw);Arm(6,7,8,left,-1,yaw);}
             void Arm(int upper,int lower,int hand,Vector3 target,float side,Quaternion yaw){
                 if(bones.Length<=hand)return;
@@ -227,6 +234,8 @@ namespace CardboardXR.Demos {
                 l.rotation=Quaternion.FromToRotation(h.position-l.position,wrist-l.position)*l.rotation;
             }
         }
+        static bool LimbBone(int i,bool arm)=>arm?(i>=5&&i<=8)||(i>=13&&i<=16):(i>=9&&i<=12)||(i>=17&&i<=20);
+        static bool IsLimb(BoneWeight w,bool arm){float sum=(LimbBone(w.boneIndex0,arm)?w.weight0:0)+(LimbBone(w.boneIndex1,arm)?w.weight1:0)+(LimbBone(w.boneIndex2,arm)?w.weight2:0)+(LimbBone(w.boneIndex3,arm)?w.weight3:0);return sum>=.80f;}
         Avatar LoadAvatar(Transform parent){
             var asset=Resources.Load<TextAsset>("SJGame/RookSkin");var shader=Resources.Load<Shader>("SJGame/VertexSkin");
             if(asset==null||shader==null){Debug.LogError("Original Rook asset or shader missing");return null;}
@@ -243,9 +252,12 @@ namespace CardboardXR.Demos {
                     weights[i]=new BoneWeight{boneIndex0=reader.ReadByte(),boneIndex1=reader.ReadByte(),boneIndex2=reader.ReadByte(),boneIndex3=reader.ReadByte(),weight0=reader.ReadSingle(),weight1=reader.ReadSingle(),weight2=reader.ReadSingle(),weight3=reader.ReadSingle()};
                 }
                 var indices=new int[f*3];for(int i=0;i<indices.Length;i++)indices[i]=reader.ReadInt32();
-                var mesh=new Mesh();mesh.vertices=vertices;mesh.normals=normals;mesh.colors32=colors;mesh.boneWeights=weights;mesh.triangles=indices;
+                var arms=new List<int>();var legs=new List<int>();
+                for(int i=0;i<indices.Length;i+=3){int x=indices[i],y=indices[i+1],z=indices[i+2];if(IsLimb(weights[x],true)&&IsLimb(weights[y],true)&&IsLimb(weights[z],true)){arms.Add(x);arms.Add(y);arms.Add(z);}else if(IsLimb(weights[x],false)&&IsLimb(weights[y],false)&&IsLimb(weights[z],false)){legs.Add(x);legs.Add(y);legs.Add(z);}}
+                if(arms.Count==0||legs.Count==0)throw new Exception("First-person limb mesh empty");
+                var mesh=new Mesh();mesh.vertices=vertices;mesh.normals=normals;mesh.colors32=colors;mesh.boneWeights=weights;mesh.subMeshCount=2;mesh.SetTriangles(arms,0);mesh.SetTriangles(legs,1);
                 var bind=new Matrix4x4[count];for(int i=0;i<count;i++)bind[i]=a.bones[i].worldToLocalMatrix*parent.localToWorldMatrix;mesh.bindposes=bind;mesh.RecalculateBounds();meshes.Add(mesh);
-                var skin=parent.gameObject.AddComponent<SkinnedMeshRenderer>();skin.sharedMesh=mesh;skin.bones=a.bones;skin.rootBone=a.bones[0];skin.localBounds=new Bounds(new Vector3(0,.85f,0),new Vector3(2,2.1f,2));skin.updateWhenOffscreen=true;skin.sharedMaterial=new Material(shader);materials.Add(skin.sharedMaterial);skin.shadowCastingMode=ShadowCastingMode.Off;
+                var skin=parent.gameObject.AddComponent<SkinnedMeshRenderer>();skin.sharedMesh=mesh;skin.bones=a.bones;skin.rootBone=a.bones[0];skin.localBounds=new Bounds(new Vector3(0,.85f,0),new Vector3(2,2.1f,2));skin.updateWhenOffscreen=true;a.arms=new Material(shader);a.legs=new Material(shader);a.arms.SetFloat("_HeadClip",.28f);a.legs.SetFloat("_HeadClip",.28f);a.arms.SetFloat("_PartVisible",0);skin.sharedMaterials=new[]{a.arms,a.legs};materials.Add(a.arms);materials.Add(a.legs);skin.shadowCastingMode=ShadowCastingMode.Off;
                 parent.localScale=Vector3.one*.80f;return a;
             }catch(Exception e){Debug.LogError("Rook mesh import failed: "+e);return null;}
         }
@@ -255,7 +267,7 @@ namespace CardboardXR.Demos {
             SJGameStop();
 #endif
             if(hud)Destroy(hud.gameObject);if(menu)Destroy(menu.gameObject);
-            if(player)Destroy(player.gameObject);if(viewItem)Destroy(viewItem.gameObject);if(line)Destroy(line.gameObject);if(audioSource)Destroy(audioSource);if(click)Destroy(click);
+            if(opticalMarker)Destroy(opticalMarker.gameObject);if(player)Destroy(player.gameObject);if(viewItem)Destroy(viewItem.gameObject);if(line)Destroy(line.gameObject);if(audioSource)Destroy(audioSource);if(click)Destroy(click);
             foreach(var t in targets)if(t)Destroy(t.gameObject);foreach(var m in meshes)if(m)Destroy(m);foreach(var m in materials)if(m)Destroy(m);
         }
         void OnDestroy(){End();}
