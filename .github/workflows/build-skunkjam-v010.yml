@@ -2,15 +2,6 @@ name: Build SkunkJam XR V0.1.0
 run-name: SkunkJam XR V0.1.0 - playable arena preview
 on:
   workflow_dispatch:
-  push:
-    branches: [skunkjam-v010-arena]
-    paths:
-      - '.github/workflows/build-skunkjam-v010.yml'
-      - 'Assets/Plugins/iOS/SkunkJamTagLab.m'
-      - 'Assets/Plugins/iOS/SkunkJamInputLab.m'
-      - 'Assets/Plugins/iOS/SkunkJamArena.mm'
-      - 'Assets/Plugins/iOS/RookLOD.b64'
-      - 'Tools/**'
 permissions:
   contents: read
 jobs:

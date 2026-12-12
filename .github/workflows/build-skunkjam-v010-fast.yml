@@ -1,0 +1,52 @@
+name: SkunkJam XR V0.1.0 fast rebuild
+on:
+  workflow_dispatch:
+  push:
+    branches: [skunkjam-v010-arena]
+    paths:
+      - '.github/workflows/build-skunkjam-v010-fast.yml'
+      - 'Tools/build_v010_fast.sh'
+      - 'Assets/Plugins/iOS/**'
+      - 'Tools/ArenaMotion.h'
+      - 'Tools/test_arena_motion.c'
+      - 'Tools/build_apriltag_ios.sh'
+      - 'Tools/sj_apriltag.c'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate native sources and collision
+        run: |
+          set -euo pipefail
+          clang -std=c11 Tools/test_arena_motion.c -lm -o "$RUNNER_TEMP/test-arena"
+          "$RUNNER_TEMP/test-arena"
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang++ -x objective-c++ -std=c++17 -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -I Tools -fsyntax-only Assets/Plugins/iOS/SkunkJamArena.mm
+          for name in SkunkJamTagLab SkunkJamInputLab; do
+            xcrun --sdk iphoneos clang -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -fsyntax-only "Assets/Plugins/iOS/$name.m"
+          done
+          python3 - <<'PY'
+          import base64,zlib,hashlib
+          raw=zlib.decompress(base64.b64decode(open("Assets/Plugins/iOS/RookLOD.b64","rb").read()))
+          assert hashlib.sha256(raw).hexdigest()=="67de7b761323648bec63505a1eb0b14f273a0d86a7039dbbf1a3416a1d1057bf"
+          PY
+  package:
+    needs: validate
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Relink original app with existing Unity engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Tools/build_v010_fast.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkunkJam-XR-V010-iPhone
+          path: SkunkJam-unsigned.ipa
+          if-no-files-found: error
