@@ -13,6 +13,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
+      - name: Check out AprilTag source
+        uses: actions/checkout@v4
       - name: Download exported Xcode project
         env:
           GH_TOKEN: ${{ github.token }}
@@ -50,6 +52,24 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"XCODE_PROJECT={project}\n")
           PY
+      - name: Validate updated Unity export and link AprilTag
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, os
+          root = pathlib.Path(os.environ["XCODE_PROJECT"]).parent
+          paths = root / "Il2CppOutputProject"
+          if not paths.exists():
+              raise SystemExit("Missing Il2CppOutputProject in Unity export")
+          symbol = b"sj_apriltag_detect"
+          found = any(symbol in p.read_bytes() for p in paths.rglob("*.cpp"))
+          if not found:
+              raise SystemExit("This export does not contain the new AprilTag lab. Export the xr-apriltag-diagnostics branch in Unity first.")
+          PY
+          bash Tools/build_apriltag_ios.sh
+          ruby -e 'require "xcodeproj"' || gem install --user-install xcodeproj -v 1.27.0 --no-document
+          ruby Tools/link_apriltag_export.rb
       - name: Build unsigned IPA
         shell: bash
         run: |
