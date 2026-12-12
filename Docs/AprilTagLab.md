@@ -1,0 +1,7 @@
+# Optical tag lab (iOS prototype)
+
+Build the branch with the existing **CardboardXR iOS cloud build** workflow. The workflow compiles pinned upstream AprilTag 3.4.5 for arm64 before Unity imports it. On a local Mac run `bash Tools/build_apriltag_ios.sh` before exporting the Unity iOS project. No change to the regular app entry scene is required.
+
+Open the IPA on the phone, tap **Tag lab** in the lower right. Use the rear camera and a tag36h11 ID 0 marker with 48 mm black-border width (60 mm overall plate). The diagnostic window shows the raw camera orientation, XYZ in camera axes, Euler angles, range, scan and detection rates, frame-to-frame displacement, CPU detector time and sampled-result age. The wireframe cube is projected onto the analyzed image; this is not a world-space or stereo overlay. Closing restores prior head tracking mode if changed. No IMU, input or gameplay changes. Processing is capped at 20 Hz, independent of the camera frame rate. No claim of measured end-to-end latency or accuracy.
+
+Test: hold the marker still for 10 seconds; move it between known distances; translate in each axis; rotate in place; cover it to confirm pose disappears; uncover it to confirm reacquisition. Test in ordinary light. Camera intrinsics are from AR Foundation. Physical testing and an actual Unity/iOS build are required. Android and Editor builds show an unsupported detector message.

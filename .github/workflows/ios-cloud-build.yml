@@ -16,6 +16,10 @@ jobs:
       - name: Check out project
         uses: actions/checkout@v4
 
+      - name: Build AprilTag native iOS plugin
+        shell: bash
+        run: bash Tools/build_apriltag_ios.sh
+
       - name: Build Unity iOS Xcode project
         uses: game-ci/unity-builder@v4
         env:
