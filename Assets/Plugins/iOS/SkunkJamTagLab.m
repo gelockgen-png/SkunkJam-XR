@@ -307,3 +307,5 @@ static void SJObserveSession(void) {
     [root.view addSubview:c.view];[c didMoveToParentViewController:root];
 }
 @end
+
+ARFrame *SJGetArenaFrame(void){return SJObservedSession.currentFrame;}
