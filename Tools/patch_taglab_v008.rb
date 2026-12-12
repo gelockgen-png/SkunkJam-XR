@@ -25,6 +25,12 @@ target.resources_build_phase.add_file_reference(license,true)
 %w[ARKit CoreVideo CoreMedia CoreGraphics QuartzCore].each{|name|target.add_system_framework(name)}
 target.build_configurations.each do |cfg|
   cfg.build_settings['CLANG_ENABLE_MODULES']='YES'
+  paths = cfg.build_settings['LIBRARY_SEARCH_PATHS']
+  paths = paths.nil? ? ['$(inherited)'] : (paths.is_a?(Array) ? paths.dup : [paths])
+  paths << '$(PROJECT_DIR)/SkunkJamTagLab'
+  cfg.build_settings['LIBRARY_SEARCH_PATHS'] = paths.uniq
+  puts "#{cfg.name} library search paths: #{paths.join(' ')}"
 end
+abort 'AprilTag archive missing from export' unless File.file?(File.join(root,dir,'libSkunkJamAprilTag.a'))
 project.save
 puts 'Added optical lab to original Unity application target'
