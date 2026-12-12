@@ -14,29 +14,21 @@ test -d "$APP/Frameworks/UnityFramework.framework"
 EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
 test -x "$APP/$EXE"
 # Extract only the original exported app entry source and header files; do not build Unity.
-python3 - "$WORK/export" <<'PY'
-import pathlib,sys,zipfile
-root=pathlib.Path(sys.argv[1]); out=root/"src"
-with zipfile.ZipFile(root/"SkunkJam-iOS.zip") as z:
-    entries=[x for x in z.infolist() if x.filename.endswith("/MainApp/main.mm") or x.filename=="MainApp/main.mm"]
-    assert len(entries)==1, "Missing unique Unity MainApp/main.mm"
-    prefix=entries[0].filename[:-len("MainApp/main.mm")]
-    for e in z.infolist():
-        if not e.filename.startswith(prefix): continue
-        rel=pathlib.PurePosixPath(e.filename[len(prefix):])
-        if rel.is_absolute() or ".." in rel.parts: raise ValueError("Unsafe export path")
-        if str(rel)=="MainApp/main.mm" or (rel.suffix in (".h",".hpp",".inl",".pch") and rel.parts[0] in ("MainApp","Classes","UnityFramework","Libraries")):
-            dest=out.joinpath(*rel.parts);dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(z.read(e))
-PY
+python3 "$ROOT/Tools/extract_v010_entry.py" "$WORK/export/SkunkJam-iOS.zip" "$WORK/export/src"
 SRC="$WORK/export/src"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 cd "$ROOT"
+echo "::group::Build AprilTag arm64 library"
 bash Tools/build_apriltag_ios.sh
+echo "::endgroup::"
+echo "::group::Compile native iOS sources"
 COMMON=(-target arm64-apple-ios16.0 -isysroot "$SDK" -fmodules -Os)
 for name in SkunkJamTagLab SkunkJamInputLab; do
   xcrun --sdk iphoneos clang "${COMMON[@]}" -fobjc-arc -c "Assets/Plugins/iOS/$name.m" -o "$WORK/obj/$name.o"
 done
 xcrun --sdk iphoneos clang++ "${COMMON[@]}" -std=c++17 -fobjc-arc -I Tools -c Assets/Plugins/iOS/SkunkJamArena.mm -o "$WORK/obj/SkunkJamArena.o"
+echo "::endgroup::"
+echo "::group::Compile Unity app entry and relink"
 # Use the same exported entry point, bundle identity, and already compiled Unity engine.
 xcrun --sdk iphoneos clang++ "${COMMON[@]}" -std=c++17 -fobjc-arc \
   -I "$SRC" -I "$SRC/Classes" -I "$SRC/MainApp" -I "$SRC/Libraries" \
@@ -47,6 +39,8 @@ xcrun --sdk iphoneos clang++ "${COMMON[@]}" "$WORK"/obj/*.o \
   -framework CoreMedia -framework CoreGraphics -framework QuartzCore -framework CoreBluetooth \
   -framework SceneKit -lz -Wl,-rpath,@executable_path/Frameworks \
   -o "$WORK/new-executable"
+echo "::endgroup::"
+echo "::group::Validate and package IPA"
 xcrun lipo -verify_arch arm64 "$WORK/new-executable"
 xcrun nm "$WORK/new-executable" > "$WORK/symbols"
 grep -q '_sj_apriltag_detect' "$WORK/symbols"
@@ -87,3 +81,5 @@ with zipfile.ZipFile(base) as a,zipfile.ZipFile(out) as b:
     print("Verified all existing framework entries unchanged:",len(old))
     print("IPA size:",out.stat().st_size)
 PY
+
+echo "::endgroup::"

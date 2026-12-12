@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/build-skunkjam-v010-fast.yml'
       - 'Tools/build_v010_fast.sh'
+      - 'Tools/extract_v010_entry.py'
       - 'Assets/Plugins/iOS/**'
       - 'Tools/ArenaMotion.h'
       - 'Tools/test_arena_motion.c'
@@ -26,6 +27,7 @@ jobs:
           cc -std=c11 Tools/test_arena_motion.c -lm -o "$RUNNER_TEMP/test-arena"
           "$RUNNER_TEMP/test-arena"
           bash -n Tools/build_v010_fast.sh
+          python3 Tools/extract_v010_entry.py --self-test
           python3 - <<'PY'
           import base64,zlib,hashlib
           raw=zlib.decompress(base64.b64decode(open("Assets/Plugins/iOS/RookLOD.b64","rb").read()))
