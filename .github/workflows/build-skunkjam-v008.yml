@@ -1,0 +1,128 @@
+name: Build SkunkJam XR V0.0.8
+run-name: SkunkJam XR V0.0.8 - in-app Tag Lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [skunkjam-v008-taglab]
+    paths:
+      - '.github/workflows/build-skunkjam-v008.yml'
+      - 'Assets/Plugins/iOS/SkunkJamTagLab.m'
+      - 'Tools/**'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download exported Xcode project
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ios-v007-20261208-184720
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SkunkJam-iOS.zip
+          python3 - <<'PY'
+          import pathlib, shutil, zipfile, os, stat
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "skunkjam-export"
+          root.mkdir(parents=True, exist_ok=True)
+          with zipfile.ZipFile("SkunkJam-iOS.zip") as z:
+              print("Archive entries:", len(z.infolist()))
+              print("Xcode project candidates:", [n for n in z.namelist() if "project.pbxproj" in n][:20])
+              for entry in z.infolist():
+                  name = entry.filename.replace("\\", "/")
+                  parts = pathlib.PurePosixPath(name).parts
+                  if not parts or name.startswith("/") or any(p == ".." or ":" in p for p in parts):
+                      raise ValueError("Unsafe ZIP path: " + name)
+                  dest = root.joinpath(*parts)
+                  if name.endswith("/"):
+                      dest.mkdir(parents=True, exist_ok=True)
+                  else:
+                      dest.parent.mkdir(parents=True, exist_ok=True)
+                      with z.open(entry) as src, dest.open("wb") as out:
+                          shutil.copyfileobj(src, out)
+                      mode = (entry.external_attr >> 16) & 0o777
+                      if mode and entry.create_system == 3:
+                          dest.chmod(mode)
+          projects = sorted(root.rglob("Unity-iPhone.xcodeproj/project.pbxproj"))
+          if len(projects) != 1:
+              raise SystemExit(f"Expected one Unity Xcode project; found {projects}")
+          project = projects[0].parent
+          print("Found project:", project)
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"XCODE_PROJECT={project}\n")
+          PY
+      - name: Build and integrate optical diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Tools/build_apriltag_ios.sh
+          ruby -e 'require "xcodeproj"' || gem install --user-install xcodeproj -v 1.27.0 --no-document
+          ruby Tools/patch_taglab_v008.rb
+      - name: Build unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT="$XCODE_PROJECT"
+          test -f "$PROJECT/project.pbxproj"
+          cd "$(dirname "$PROJECT")"
+          xcodebuild -project Unity-iPhone.xcodeproj -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$RUNNER_TEMP/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee "$RUNNER_TEMP/xcode-build.log"
+          APP="$(find "$RUNNER_TEMP/derived/Build/Products/Release-iphoneos" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.0.8" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 8" "$APP/Info.plist"
+          # Enable Files access for the cinema's Documents/Videos folder.
+          for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            /usr/libexec/PlistBuddy -c "Set :$key true" "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$key bool true" "$APP/Info.plist"
+          done
+          # iOS requests local network permission when the receiver pairs with a laptop.
+          /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription Connect to your laptop for private screen and audio mirroring." "$APP/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Connect to your laptop for private screen and audio mirroring." "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Delete :NSBonjourServices" "$APP/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _sjmirror._tcp" "$APP/Info.plist"
+          # The V0.0.1 installer rejected the single-slice fat UnityRuntime binary.
+          # Reproduce the thin ARM64 representation used in the working sideload package.
+          RUNTIME="$APP/Frameworks/UnityRuntime.framework/UnityRuntime"
+          if [[ -f "$RUNTIME" ]] && file "$RUNTIME" | grep -qi 'universal binary'; then
+            lipo "$RUNTIME" -thin arm64 -output "$RUNTIME.thin"
+            mv "$RUNTIME.thin" "$RUNTIME"
+            chmod 755 "$RUNTIME"
+          fi
+          codesign --remove-signature "$APP" 2>/dev/null || true
+          while IFS= read -r -d '' FRAMEWORK; do
+            codesign --remove-signature "$FRAMEWORK" 2>/dev/null || true
+          done < <(find "$APP" -type d -name '*.framework' -print0)
+          find "$APP" -type d -name _CodeSignature -prune -exec rm -rf {} +
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP" "$RUNNER_TEMP/ipa/Payload/$(basename "$APP")"
+          cd "$RUNNER_TEMP/ipa"
+          /usr/bin/zip -qry "$RUNNER_TEMP/raw.ipa" Payload
+          # Keep plist entries uncompressed, preserving other ZIP metadata and file modes.
+          python3 - <<'PY'
+          import os, zipfile
+          src=os.path.join(os.environ["RUNNER_TEMP"],"raw.ipa")
+          dst=os.path.join(os.environ["GITHUB_WORKSPACE"],"SkunkJam-unsigned.ipa")
+          with zipfile.ZipFile(src) as a, zipfile.ZipFile(dst,"w") as b:
+              for entry in a.infolist():
+                  data=a.read(entry)
+                  if entry.filename.lower().endswith(".plist"):
+                      entry.compress_type=zipfile.ZIP_STORED
+                  b.writestr(entry,data)
+          with zipfile.ZipFile(dst) as z:
+              assert z.testzip() is None
+              print("IPA bytes:",os.path.getsize(dst))
+          PY
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkunkJam-XR-V008-iPhone
+          path: ${{ github.workspace }}/SkunkJam-unsigned.ipa
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iOS-build-log
+          path: ${{ runner.temp }}/xcode-build.log
+          if-no-files-found: ignore

@@ -1,0 +1,30 @@
+require 'xcodeproj'
+require 'fileutils'
+p=ENV.fetch('XCODE_PROJECT')
+root=File.dirname(p)
+workspace=ENV.fetch('GITHUB_WORKSPACE')
+project=Xcodeproj::Project.open(p)
+target=project.targets.find{|t|t.name=='Unity-iPhone'}
+abort 'Unity-iPhone target missing' unless target
+dir='SkunkJamTagLab'
+FileUtils.mkdir_p(File.join(root,dir))
+{
+ 'SkunkJamTagLab.m'=>'Assets/Plugins/iOS/SkunkJamTagLab.m',
+ 'libSkunkJamAprilTag.a'=>'Assets/Plugins/iOS/libSkunkJamAprilTag.a',
+ 'AprilTag-LICENSE.txt'=>'Assets/Plugins/iOS/AprilTag-LICENSE.txt'
+}.each{|name,src|FileUtils.cp(File.join(workspace,src),File.join(root,dir,name))}
+source=project.main_group.new_file("#{dir}/SkunkJamTagLab.m")
+target.add_file_references([source])
+bf=target.source_build_phase.files.find{|f|f.file_ref==source}
+abort 'Source not attached' unless bf
+bf.settings={'COMPILER_FLAGS'=>'-fobjc-arc'}
+lib=project.main_group.new_file("#{dir}/libSkunkJamAprilTag.a")
+target.frameworks_build_phase.add_file_reference(lib,true)
+license=project.main_group.new_file("#{dir}/AprilTag-LICENSE.txt")
+target.resources_build_phase.add_file_reference(license,true)
+%w[ARKit CoreVideo CoreMedia CoreGraphics QuartzCore].each{|name|target.add_system_framework(name)}
+target.build_configurations.each do |cfg|
+  cfg.build_settings['CLANG_ENABLE_MODULES']='YES'
+end
+project.save
+puts 'Added optical lab to original Unity application target'
