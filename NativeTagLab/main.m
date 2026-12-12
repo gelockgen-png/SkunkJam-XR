@@ -3,6 +3,8 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <simd/simd.h>
+#import <QuartzCore/QuartzCore.h>
+#include <string.h>
 #include <math.h>
 #include <stdint.h>
 
@@ -23,12 +25,12 @@ static const double TagSize = 0.048;
 @end
 
 @interface TagCanvas : UIView
-@property(nonatomic,strong) TagFrame *frame;
+@property(nonatomic,strong) TagFrame *tagFrame;
 @end
 @implementation TagCanvas
 - (void)drawRect:(CGRect)rect {
     [UIColor.blackColor setFill]; UIRectFill(self.bounds);
-    TagFrame *f=self.frame;
+    TagFrame *f=self.tagFrame;
     if(!f.image) return;
     CGFloat scale=MIN(self.bounds.size.width/f.width,self.bounds.size.height/f.height);
     CGRect r=CGRectMake((self.bounds.size.width-f.width*scale)/2,
@@ -107,7 +109,7 @@ static const double TagSize = 0.048;
             self->_status.text=@"NO RECENT FRAME";
             self->_status.textColor=UIColor.systemOrangeColor;
             self->_readout.text=@"Pose unavailable";
-            self->_canvas.frame=nil;[self->_canvas setNeedsDisplay];
+            self->_canvas.tagFrame=nil;[self->_canvas setNeedsDisplay];
         }
     }];
     AVAuthorizationStatus auth=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
@@ -139,7 +141,7 @@ static const double TagSize = 0.048;
         [self->_session addInput:input];
         self->_output=[AVCaptureVideoDataOutput new];
         self->_output.alwaysDiscardsLateVideoFrames=YES;
-        self->_output.videoSettings=@{(id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)};
+        self->_output.videoSettings=@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)};
         [self->_output setSampleBufferDelegate:self queue:self->_queue];
         if(![self->_session canAddOutput:self->_output]){
             [self->_session commitConfiguration];[self failure:@"Camera output failed"];return;
@@ -233,7 +235,7 @@ static const double TagSize = 0.048;
         double hz=_scanHz,hit=_hitHz;
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_lastShown=CACurrentMediaTime();
-            self->_canvas.frame=frame;[self->_canvas setNeedsDisplay];
+            self->_canvas.tagFrame=frame;[self->_canvas setNeedsDisplay];
             self->_status.text=frame.found?@"LOCKED • ID 0":(frame.valid?@"SEARCHING FOR ID 0":@"DETECTOR ERROR");
             self->_status.textColor=frame.found?UIColor.systemGreenColor:UIColor.systemOrangeColor;
             NSString *poseText=frame.found?[NSString stringWithFormat:
