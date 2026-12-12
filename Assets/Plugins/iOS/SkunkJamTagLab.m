@@ -63,8 +63,9 @@ static void schedule(void){
    if(found==1&&p[2]>.08&&p[2]<2.5&&isfinite(p[12])){
     simd_float4x4 cam=frame.camera.transform;
     simd_float4 pos=simd_mul(cam,(simd_float4){p[0],-p[1],-p[2],1});
-    matrix_float3x3 local={{(simd_float3){p[3],-p[6],-p[9]},(simd_float3){p[4],-p[7],-p[10]},(simd_float3){p[5],-p[8],-p[11]}}};
-    matrix_float3x3 world={{cam.columns[0].xyz,cam.columns[1].xyz,cam.columns[2].xyz}};
+    matrix_float3x3 local,world;
+    local.columns[0]=(simd_float3){p[3],-p[6],-p[9]};local.columns[1]=(simd_float3){p[4],-p[7],-p[10]};local.columns[2]=(simd_float3){p[5],-p[8],-p[11]};
+    for(int i=0;i<3;i++)world.columns[i]=cam.columns[i].xyz;
     simd_quatf q=simd_quaternion(simd_mul(world,local));
     // Unity's AR session uses the reflected Z coordinate system.
     @synchronized(lock){if(active&&token==generation){value[0]=pos.x;value[1]=pos.y;value[2]=-pos.z;value[3]=-q.vector.x;value[4]=-q.vector.y;value[5]=q.vector.z;value[6]=q.vector.w;value[7]=(float)p[12];lastSeen=frame.timestamp;serial++;}}

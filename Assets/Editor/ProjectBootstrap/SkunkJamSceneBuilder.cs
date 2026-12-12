@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using CardboardXR.Demos;
 using CardboardXR.Stereo;
 using UnityEditor;
@@ -58,10 +59,21 @@ namespace ProjectBootstrap
                     if(mf.name.Contains("Floor")||mf.name.Contains("Ceiling")||mf.name.Contains("Light"))continue;
                     var collider=mf.gameObject.AddComponent<MeshCollider>();collider.sharedMesh=mf.sharedMesh;
                 }
+                Physics.SyncTransforms();
+                var opening=env.GetComponentsInChildren<MeshCollider>().FirstOrDefault(c=>c.name=="V2_Wall_OSB_Window");
+                var door=env.GetComponentsInChildren<MeshCollider>().FirstOrDefault(c=>c.name=="V2_Wall_OSB_Doorway");
+                if(opening==null||door==null||Blocks(opening,1.35f)||!Blocks(opening,.55f)||Blocks(door,.55f))
+                    throw new Exception("Original window/door opening collider validation failed");
+                Debug.Log("[SkunkJam] Arena window/door mesh collider gate passed.");
                 RenderSettings.ambientMode=AmbientMode.Flat;
                 RenderSettings.ambientLight=new Color(.65f,.65f,.65f);
             }
             EditorSceneManager.SaveScene(scene,path);
+        }
+        static bool Blocks(MeshCollider c,float y)
+        {
+            var t=c.transform;var a=t.TransformPoint(new Vector3(0,y,-.5f));var b=t.TransformPoint(new Vector3(0,y,.5f));
+            return c.Raycast(new Ray(a,(b-a).normalized),out _,Vector3.Distance(a,b))||c.Raycast(new Ray(b,(a-b).normalized),out _,Vector3.Distance(a,b));
         }
         static void BuildArena(Transform parent)
         {
