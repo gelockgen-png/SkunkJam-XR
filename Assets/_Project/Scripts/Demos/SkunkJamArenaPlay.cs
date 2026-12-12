@@ -17,7 +17,7 @@ namespace CardboardXR.Demos {
         Avatar avatar; AudioSource audioSource; AudioClip click; LineRenderer line; Material sharedTint;
         Vector3 baseFeet,initialHead; Quaternion bodyYaw=Quaternion.identity,visualRotation=Quaternion.identity;
         bool running,primed,flip,compact=true,visualIMU; int presses,clicks,lastSeq,ammo=24,score;
-        float nextPulse,reloadUntil,shotTime; Vector3 magHome,slideHome; float nextHud;
+        float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend; Vector3 gyroBias; int biasSamples; Vector3 magHome,slideHome; float nextHud;
         public bool Paused {get;set;}
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] static extern void SJGameStart();
@@ -30,8 +30,8 @@ namespace CardboardXR.Demos {
             baseFeet=new Vector3(initialHead.x,environment.position.y,initialHead.z);
             bodyYaw=Heading();HandJointsView.ArenaSuppress=true;
             player=new GameObject("First person avatar").transform;player.SetParent(transform,false);player.position=baseFeet;player.rotation=bodyYaw;
-            avatar=LoadAvatar(player);viewItem=new GameObject("Virtual game prop").transform;viewItem.SetParent(transform,false);
-            BuildModel();BuildTargets();
+            avatar=LoadAvatar(player);viewItem=new GameObject("Virtual game prop").transform;viewItem.SetParent(transform,false);viewItem.localScale=Vector3.one*.78f;
+            Physics.SyncTransforms();BuildModel();BuildTargets();
             hud=M3.Canvas("Arena game HUD",core.Head,new Vector2(225,90),.85f,new Color(.055f,.07f,.09f,.84f),14);
             hud.localPosition=new Vector3(-.25f,.17f,.86f);
             readout=M3.Text("Game state",hud,"CONTROLLER …",M3Theme.Type.BodyMedium,Vector2.zero,new Vector2(212,80),Color.white);
@@ -70,7 +70,8 @@ namespace CardboardXR.Demos {
                 foreach(var md in part.meshes) {
                     var go=new GameObject(md.name);go.transform.SetParent(p,false);
                     var mesh=new Mesh();mesh.vertices=Vectors(md.vertices);mesh.normals=Vectors(md.normals);mesh.triangles=md.triangles;mesh.RecalculateBounds();meshes.Add(mesh);
-                    go.AddComponent<MeshFilter>().sharedMesh=mesh;var mr=go.AddComponent<MeshRenderer>();mr.sharedMaterial=Tint(new Color(md.color[0],md.color[1],md.color[2],md.color[3]));mr.shadowCastingMode=ShadowCastingMode.Off;
+                    go.AddComponent<MeshFilter>().sharedMesh=mesh;var mr=go.AddComponent<MeshRenderer>();var paint=Resources.Load<Shader>("SJGame/VertexSkin");
+                    if(paint!=null){var col=new Color32[mesh.vertexCount];var tone=(Color32)new Color(md.color[0],md.color[1],md.color[2],md.color[3]);for(int k=0;k<col.Length;k++)col[k]=tone;mesh.colors32=col;mr.sharedMaterial=new Material(paint);materials.Add(mr.sharedMaterial);}else mr.sharedMaterial=Tint(new Color(md.color[0],md.color[1],md.color[2],md.color[3]));mr.shadowCastingMode=ShadowCastingMode.Off;
                 }
             }
             foreach(var a in m.anchors){var p=new GameObject(a.name).transform;p.SetParent(viewItem,false);p.localPosition=V(a.position);
@@ -84,7 +85,7 @@ namespace CardboardXR.Demos {
         }
         public void ChangeModel(){if(!running)return;compact=!compact;BuildModel();}
         public void FlipY(){flip=!flip;}
-        public void ResetGrip(){visualRotation=Quaternion.identity;}
+        public void ResetGrip(){visualRotation=Quaternion.identity;gyroBias=Vector3.zero;biasSamples=0;}
         public string ToggleIMU(){visualIMU=!visualIMU;ResetGrip();return visualIMU?"Experimental visual rotation • reset grip at rest":"Stable head-relative virtual model";}
         public void ResetScore(){score=0;ammo=24;reloadUntil=0;foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
         bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
@@ -92,17 +93,19 @@ namespace CardboardXR.Demos {
             if(delta.sqrMagnitude<.000001f)return false;
             Vector3 a=baseFeet+Vector3.up*.31f,b=baseFeet+Vector3.up*1.10f;
             foreach(var hit in Physics.CapsuleCastAll(a,b,.25f,delta.normalized,delta.magnitude+.012f,~0,QueryTriggerInteraction.Ignore))if(EnvCollider(hit.collider))return true;
+            foreach(var c in Physics.OverlapCapsule(a+delta,b+delta,.25f,~0,QueryTriggerInteraction.Ignore))if(EnvCollider(c))return true;
             return false;
         }
-        void Walk(Vector3 d){
+        float Walk(Vector3 d){
+            float distance=0;
             // The entire scene translates opposite virtual locomotion. Original head pose remains untouched.
             Vector3 x=new Vector3(d.x,0,0),z=new Vector3(0,0,d.z);
-            if(!Blocked(x)){environment.position-=x;Physics.SyncTransforms();}
-            if(!Blocked(z)){environment.position-=z;Physics.SyncTransforms();}
+            if(!Blocked(x)){environment.position-=x;Physics.SyncTransforms();distance+=x.magnitude;}
+            if(!Blocked(z)){environment.position-=z;Physics.SyncTransforms();distance+=z.magnitude;}return distance;
         }
         void Update(){
             if(!running||core==null)return;
-            bool live=false;
+            bool live=false;float walked=0;
 #if UNITY_IOS && !UNITY_EDITOR
             live=SJGameRead(packet)==1;
 #endif
@@ -111,17 +114,19 @@ namespace CardboardXR.Demos {
                 if(!primed){presses=packet[10];clicks=packet[11];lastSeq=packet[0];primed=true;}
                 if(!Paused){
                     Vector2 stick=new Vector2(packet[1]/1000f,(flip?1:-1)*packet[2]/1000f);
-                    float length=stick.magnitude;if(length>.17f){stick=stick.normalized*Mathf.Clamp01((length-.17f)/.83f);Walk(Heading()*new Vector3(stick.x,0,stick.y)*1.45f*Mathf.Min(Time.unscaledDeltaTime,.04f));}
+                    float length=stick.magnitude;if(length>.17f){stick=stick.normalized*Mathf.Clamp01((length-.17f)/.83f);walked=Walk(Heading()*new Vector3(stick.x,0,stick.y)*1.45f*Mathf.Min(Time.unscaledDeltaTime,.04f));}
                     if(packet[10]!=presses)Pulse();if(packet[11]!=clicks)Reload();
                     int gap=(packet[0]-lastSeq)&65535;
                     if(visualIMU&&(packet[3]&4)!=0&&gap>0&&gap<=4){
                         // Optional game-only rotation preview. No absolute position is inferred from an IMU.
-                        Vector3 step=new Vector3(packet[4],-packet[5],-packet[6])*(.02f*gap/131f);
-                        if(step.magnitude<25)visualRotation=Quaternion.RotateTowards(Quaternion.identity,visualRotation*Quaternion.Euler(step),35f);
+                        Vector3 gyro=new Vector3(packet[4],-packet[5],-packet[6])/131f;
+                        if(biasSamples<25){if(gyro.magnitude<8){gyroBias=(gyroBias*biasSamples+gyro)/(biasSamples+1);biasSamples++;}}
+                        else{Vector3 step=(gyro-gyroBias)*(.02f*gap);if(step.magnitude>.025f&&step.magnitude<25)visualRotation=Quaternion.RotateTowards(Quaternion.identity,visualRotation*Quaternion.Euler(step),35f);}
                     }
                 }
                 presses=packet[10];clicks=packet[11];lastSeq=packet[0];
             }
+            walkPhase+=walked*7.5f;walkBlend=Mathf.MoveTowards(walkBlend,walked>.0001f?1:0,Time.unscaledDeltaTime*5);
             float t=Time.unscaledTime;
             if(reloadUntil>0&&t>=reloadUntil){reloadUntil=0;ammo=24;}
             if(mag!=null)mag.localPosition=magHome+Vector3.down*(reloadUntil>0?.16f*Mathf.Sin(Mathf.Clamp01((reloadUntil-t)/.6f)*Mathf.PI):0);
@@ -144,14 +149,14 @@ namespace CardboardXR.Demos {
             // The original gyro/ARKit fusion remains the only authority over the camera.
             bodyYaw=Quaternion.Slerp(bodyYaw,Heading(),1-Mathf.Exp(-Time.unscaledDeltaTime*7));player.SetPositionAndRotation(baseFeet,bodyYaw);
             Quaternion q=core.Head.rotation*(visualIMU?visualRotation:Quaternion.identity);
-            Vector3 goal=core.Head.position+core.Head.rotation*new Vector3(.15f,-.25f,.34f);
+            Vector3 goal=core.Head.position+core.Head.rotation*new Vector3(.07f,-.27f,.17f);
             // Stable camera-relative representation; no separate AR camera or scene reorientation.
             viewItem.SetPositionAndRotation(goal,q);
-            if(avatar!=null&&grip!=null&&support!=null)avatar.Pose(grip.position,support.position,bodyYaw);
+            if(avatar!=null&&grip!=null&&support!=null)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);
         }
         sealed class Avatar {
             public Transform[] bones;public Vector3[] rest;public Transform root;
-            public void Pose(Vector3 right,Vector3 left,Quaternion yaw){Arm(14,15,16,right,-1,yaw);Arm(6,7,8,left,1,yaw);}
+            public void Pose(Vector3 right,Vector3 left,Quaternion yaw,float stride){bones[9].localRotation=Quaternion.Euler(stride,0,0);bones[17].localRotation=Quaternion.Euler(-stride,0,0);bones[10].localRotation=Quaternion.Euler(Mathf.Max(0,-stride)*.5f,0,0);bones[18].localRotation=Quaternion.Euler(Mathf.Max(0,stride)*.5f,0,0);Arm(14,15,16,right,1,yaw);Arm(6,7,8,left,-1,yaw);}
             void Arm(int upper,int lower,int hand,Vector3 target,float side,Quaternion yaw){
                 if(bones.Length<=hand)return;
                 var u=bones[upper];var l=bones[lower];var h=bones[hand];
