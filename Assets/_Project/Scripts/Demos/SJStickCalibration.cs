@@ -8,7 +8,7 @@ namespace CardboardXR.Demos {
   int stage=-1;
   public bool Active=>stage>=0;
   public string Prompt=>stage==0?"Release stick • confirm center":stage==1?"Hold stick FORWARD • confirm":stage==2?"Hold stick RIGHT • confirm":stage==3?"Hold stick BACK • confirm":stage==4?"Hold stick LEFT • confirm":"";
-  public SJStickCalibration(){if(PlayerPrefs.HasKey(Key)){var data=JsonUtility.FromJson<Stored>(PlayerPrefs.GetString(Key));if(data!=null){center=data.c;forward=data.f;right=data.r;back=data.b;left=data.l;ready=Valid(center,forward,right,back,left);}}}
+  public SJStickCalibration(){if(PlayerPrefs.HasKey(Key)){try{var data=JsonUtility.FromJson<Stored>(PlayerPrefs.GetString(Key));if(data!=null){center=data.c;forward=data.f;right=data.r;back=data.b;left=data.l;ready=Valid(center,forward,right,back,left);}}catch(ArgumentException){ready=false;}}}
   [Serializable] class Stored {public Vector2 c,f,r,b,l;}
   static bool Valid(Vector2 c,Vector2 f,Vector2 r,Vector2 b,Vector2 l){
    f-=c;r-=c;b-=c;l-=c;

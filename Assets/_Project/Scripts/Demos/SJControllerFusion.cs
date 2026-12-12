@@ -66,7 +66,7 @@ namespace CardboardXR.Demos {
       rotation=Unit(Quaternion.Slerp(rotation,q,1-Mathf.Exp(-elapsed*(imu&&mountingReady?8:18))));
      }else{State="REJECTED TAG";return;}
      lastFix=now;
-     if(requested){
+     if(requested&&!Guiding){
       Pose world=head.SessionToWorld;
       Quaternion inv=Quaternion.Inverse(world.rotation);
       Vector3 localGoal=inv*(neutral.position-world.position);
@@ -92,7 +92,7 @@ namespace CardboardXR.Demos {
 
   [Serializable] class Mount {public Vector3 x,y,z;}
   void LoadMounting(){if(!PlayerPrefs.HasKey("SJ.Mount.V013"))return;var m=JsonUtility.FromJson<Mount>(PlayerPrefs.GetString("SJ.Mount.V013"));if(m==null)return; sensorX=m.x;sensorY=m.y;sensorZ=m.z;mountingReady=Mathf.Abs(Vector3.Dot(sensorX,sensorY))<.05f&&sensorX.magnitude>.9f&&sensorY.magnitude>.9f&&sensorZ.magnitude>.9f;}
-  public void BeginGuide(){guide=0;guideStill=0;guideBias=guideSum=Vector3.zero;GuidePrompt="Hold controller still • collecting bias";}
+  public void BeginGuide(){enabled=true;guide=0;guideStill=0;guideBias=guideSum=Vector3.zero;GuidePrompt="Hold controller still • collecting bias";}
   public void CancelGuide(){guide=-1;GuidePrompt="Calibration cancelled";}
   void GuideSample(Vector3 raw,int gap){
    if(guide<0||gap<=0||gap>3)return;
