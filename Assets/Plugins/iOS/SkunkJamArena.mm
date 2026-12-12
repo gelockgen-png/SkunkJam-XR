@@ -8,6 +8,7 @@
 #include <math.h>
 #include <zlib.h>
 #include <vector>
+#include <initializer_list>
 #include "ArenaMotion.h"
 extern "C" ARFrame *SJGetArenaFrame(void);
 extern "C" int sj_apriltag_detect(const uint8_t *,int,int,double,double,double,double,double *);
@@ -54,7 +55,7 @@ static UIImage *woodTexture(void){
 // Original character asset remains unchanged.
 static SCNGeometry *rookGeometry(int part){
  NSString *path=[NSBundle.mainBundle pathForResource:@"RookLOD" ofType:@"b64"];if(!path)return nil;
- NSString *encoded=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];if(!encoded)return nil;
+ NSString *encoded=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];if(!encoded)return nil;
  NSData *data=[[NSData alloc]initWithBase64EncodedString:encoded options:NSDataBase64DecodingIgnoreUnknownCharacters];if(!data)return nil;
  std::vector<uint8_t> raw(12014);uLongf sz=raw.size();
  if(uncompress(raw.data(),&sz,(const Bytef*)data.bytes,data.length)!=Z_OK||sz!=raw.size())return nil;
@@ -83,7 +84,7 @@ static SCNGeometry *rookGeometry(int part){
 @interface SJArenaPanel : UIViewController<CBCentralManagerDelegate,CBPeripheralDelegate>
 @end
 @implementation SJArenaPanel {
- SCNScene *_scene;SCNView *_left,*_right;SCNNode *_head,*_camL,*_camR,*_body,*_legs[2],*_prop,*_plate,*_mag,*_flash,*_arms[6];
+ SCNScene *_scene;SCNView *_left,*_right;SCNNode *_head,*_camL,*_camR,*_body,*_legs[2],*_prop,*_plate,*_mag,*_arms[6];
  SCNMaterial *_wood,*_dark,*_frame,*_floor;UIView *_renderArea;UILabel *_status;UIButton *_modelButton,*_stereoButton,*_flipButton;
  CADisplayLink *_tick;CBCentralManager *_central;CBPeripheral *_peer;BOOL _closed,_stereo,_compact,_flip,_primed,_a,_b,_headZero,_tagZero,_tagBusy,_tagValid,_tagCalibrate;
  double _lastPacket,_lastAR,_lastTagFrame,_lastTagTime,_prevTime,_phase,_lastStatus;int _sx,_sy;float _touchYaw,_touchPitch;
@@ -164,7 +165,6 @@ static SCNGeometry *rookGeometry(int part){
  _mag=[SCNNode node];[_prop addChildNode:_mag];const float magazine[]={.10,-.070,.22,-.055,.225,-.16,.26,-.28,.28,-.35,.18,-.37,.14,-.28,.10,-.17};profile(_mag,magazine,8,.062,metal,.008);
  for(float side:{-1.f,1.f})box(_mag,side*.032,-.20,-.17,.004,.18,.018,edge,.003);
  SCNNode *tip=box(_prop,0,.072,-fore-.025,.081,.071,.065,orange,.012);(void)tip;
- _flash=box(_prop,0,.072,-fore-.064,.09,.09,.012,orange,.004);_flash.hidden=YES;
 }
 - (void)changeModel{_compact=!_compact;[_modelButton setTitle:_compact?@"ARP":@"AR" forState:UIControlStateNormal];[self rebuildProp];}
 - (void)changeStereo{_stereo=!_stereo;_right.hidden=!_stereo;_right.playing=_stereo;[_stereoButton setTitle:_stereo?@"Mono":@"Stereo" forState:UIControlStateNormal];[self.view setNeedsLayout];}
@@ -175,7 +175,6 @@ static SCNGeometry *rookGeometry(int part){
 - (void)pulse {
  [_plate removeAllActions];_plate.position=SCNVector3Make(.047,.067,-.045);
  [_plate runAction:[SCNAction sequence:@[[SCNAction moveBy:SCNVector3Make(0,0,.035) duration:.04],[SCNAction moveBy:SCNVector3Make(0,0,-.035) duration:.09]]]];
- _flash.hidden=NO;[_flash removeAllActions];[_flash runAction:[SCNAction sequence:@[[SCNAction waitForDuration:.055],[SCNAction hideAction]]]];
 }
 - (void)magazine {[_mag removeAllActions];_mag.position=SCNVector3Zero;[_mag runAction:[SCNAction sequence:@[[SCNAction moveBy:SCNVector3Make(0,-.24,0) duration:.24],[SCNAction waitForDuration:.15],[SCNAction moveBy:SCNVector3Make(0,.24,0) duration:.32]]]];}
 - (void)sampleTag:(ARFrame*)frame {
