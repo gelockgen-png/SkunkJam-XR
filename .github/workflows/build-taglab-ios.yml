@@ -1,0 +1,27 @@
+name: Build AprilTag iPhone Test
+on:
+  workflow_dispatch:
+  push:
+    branches: [xr-apriltag-diagnostics]
+    paths:
+      - 'NativeTagLab/**'
+      - 'Tools/build_native_taglab.sh'
+      - 'Tools/sj_apriltag.c'
+      - '.github/workflows/build-taglab-ios.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test detector and build unsigned iPhone app
+        shell: bash
+        run: bash Tools/build_native_taglab.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkunkJam-TagLab-iPhone
+          path: Builds/TagLab/SkunkJam-TagLab-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
