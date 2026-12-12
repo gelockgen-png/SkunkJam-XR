@@ -10,6 +10,7 @@ dir='SkunkJamTagLab'
 FileUtils.mkdir_p(File.join(root,dir))
 {
  'SkunkJamTagLab.m'=>'Assets/Plugins/iOS/SkunkJamTagLab.m',
+ 'SkunkJamInputLab.m'=>'Assets/Plugins/iOS/SkunkJamInputLab.m',
  'libSkunkJamAprilTag.a'=>'Assets/Plugins/iOS/libSkunkJamAprilTag.a',
  'AprilTag-LICENSE.txt'=>'Assets/Plugins/iOS/AprilTag-LICENSE.txt'
 }.each{|name,src|FileUtils.cp(File.join(workspace,src),File.join(root,dir,name))}
@@ -18,11 +19,16 @@ target.add_file_references([source])
 bf=target.source_build_phase.files.find{|f|f.file_ref==source}
 abort 'Source not attached' unless bf
 bf.settings={'COMPILER_FLAGS'=>'-fobjc-arc'}
+input=project.main_group.new_file("#{dir}/SkunkJamInputLab.m")
+target.add_file_references([input])
+input_build=target.source_build_phase.files.find{|f|f.file_ref==input}
+abort 'Input Lab source not attached' unless input_build
+input_build.settings={'COMPILER_FLAGS'=>'-fobjc-arc'}
 lib=project.main_group.new_file("#{dir}/libSkunkJamAprilTag.a")
 target.frameworks_build_phase.add_file_reference(lib,true)
 license=project.main_group.new_file("#{dir}/AprilTag-LICENSE.txt")
 target.resources_build_phase.add_file_reference(license,true)
-%w[ARKit CoreVideo CoreMedia CoreGraphics QuartzCore].each{|name|target.add_system_framework(name)}
+%w[ARKit CoreVideo CoreMedia CoreGraphics QuartzCore CoreBluetooth].each{|name|target.add_system_framework(name)}
 target.build_configurations.each do |cfg|
   cfg.build_settings['CLANG_ENABLE_MODULES']='YES'
   paths = cfg.build_settings['LIBRARY_SEARCH_PATHS']
