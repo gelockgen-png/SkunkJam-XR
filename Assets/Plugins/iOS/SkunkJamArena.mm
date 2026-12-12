@@ -11,7 +11,7 @@
 #include <initializer_list>
 #include "ArenaMotion.h"
 extern "C" ARFrame *SJGetArenaFrame(void);
-extern "C" int sj_apriltag_detect(const uint8_t *,int,int,double,double,double,double,double *);
+extern "C" int sj_apriltag_detect(const uint8_t *,int,int,double,double,double,double,double,double *);
 static NSString *const ArenaService=@"6b8a1001-6c7e-4c19-a830-5a6a6a1b0001";
 static NSString *const ArenaCharacteristic=@"6b8a1002-6c7e-4c19-a830-5a6a6a1b0001";
 static uint16_t U16(const uint8_t *p){return p[0]|((uint16_t)p[1]<<8);}
@@ -151,7 +151,7 @@ static SCNGeometry *rookGeometry(int part){
  float fore=_compact?.43f:.58f;
  const float receiver[]={-.15,.125,.28,.125,.29,.055,.23,.012,.15,-.004,.10,-.10,-.02,-.10,-.03,-.045,-.15,-.025,-.18,.035};
  profile(_prop,receiver,sizeof(receiver)/sizeof(float)/2,.09,metal,.009);
- const float front[]={.25,.12,fore,.12,fore+.015,.025,.27,.025,.24,.055};
+ const float front[]={.25,.12,fore,.12,fore+.015f,.025,.27,.025,.24,.055};
  profile(_prop,front,sizeof(front)/sizeof(float)/2,.087,metal,.008);
  const float grip[]={-.065,-.045,.025,-.07,-.025,-.24,-.105,-.25,-.14,-.20,-.09,-.09};
  profile(_prop,grip,6,.063,poly,.010);

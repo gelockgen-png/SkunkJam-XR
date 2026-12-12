@@ -32,6 +32,12 @@ jobs:
           assert struct.unpack_from("<HHH",raw)==(590,1608,70)
           print("Rook V2 mobile LOD verified")
           PY
+      - name: Preflight native iOS syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos clang++ -x objective-c++ -std=c++17 -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -I Tools -fsyntax-only Assets/Plugins/iOS/SkunkJamArena.mm
       - name: Download exported Xcode project
         env:
           GH_TOKEN: ${{ github.token }}
