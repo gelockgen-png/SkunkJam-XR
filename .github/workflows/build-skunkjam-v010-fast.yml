@@ -15,38 +15,50 @@ permissions:
   contents: read
   actions: read
 jobs:
-  validate:
-    runs-on: macos-15
-    timeout-minutes: 10
+  portable-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Validate native sources and collision
+      - name: Check collision and bundled character
         run: |
           set -euo pipefail
-          clang -std=c11 Tools/test_arena_motion.c -lm -o "$RUNNER_TEMP/test-arena"
+          cc -std=c11 Tools/test_arena_motion.c -lm -o "$RUNNER_TEMP/test-arena"
           "$RUNNER_TEMP/test-arena"
-          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-          xcrun --sdk iphoneos clang++ -x objective-c++ -std=c++17 -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -I Tools -fsyntax-only Assets/Plugins/iOS/SkunkJamArena.mm
-          for name in SkunkJamTagLab SkunkJamInputLab; do
-            xcrun --sdk iphoneos clang -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -fsyntax-only "Assets/Plugins/iOS/$name.m"
-          done
+          bash -n Tools/build_v010_fast.sh
           python3 - <<'PY'
           import base64,zlib,hashlib
           raw=zlib.decompress(base64.b64decode(open("Assets/Plugins/iOS/RookLOD.b64","rb").read()))
           assert hashlib.sha256(raw).hexdigest()=="67de7b761323648bec63505a1eb0b14f273a0d86a7039dbbf1a3416a1d1057bf"
+          print("Character payload verified")
           PY
   package:
-    needs: validate
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-15-intel
+    timeout-minutes: 12
     steps:
+      - name: Confirm runner is operational
+        run: |
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          df -h .
       - uses: actions/checkout@v4
-      - name: Relink original app with existing Unity engine
+      - name: Compile and package existing app
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash Tools/build_v010_fast.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Tools/build_v010_fast.sh 2>&1 | tee "$RUNNER_TEMP/fast-build.log"
       - uses: actions/upload-artifact@v4
         with:
           name: SkunkJam-XR-V010-iPhone
           path: SkunkJam-unsigned.ipa
           if-no-files-found: error
+      - name: Preserve compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: V010-fast-build-log
+          path: ${{ runner.temp }}/fast-build.log
+          if-no-files-found: ignore
