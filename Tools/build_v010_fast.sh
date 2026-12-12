@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "::error::Fast build failed at line $LINENO: $BASH_COMMAND"' ERR
 ROOT="$GITHUB_WORKSPACE"
 WORK="$RUNNER_TEMP/arena-fast"
 mkdir -p "$WORK/base" "$WORK/export" "$WORK/obj"
@@ -42,7 +43,9 @@ xcrun --sdk iphoneos clang++ "${COMMON[@]}" "$WORK"/obj/*.o \
   -o "$WORK/new-executable"
 echo "::endgroup::"
 echo "::group::Validate and package IPA"
-xcrun lipo -verify_arch arm64 "$WORK/new-executable"
+xcrun lipo "$WORK/new-executable" -verify_arch arm64
+xcrun lipo "$WORK/new-executable" -archs
+xcrun otool -L "$WORK/new-executable"
 xcrun nm "$WORK/new-executable" > "$WORK/symbols"
 grep -q '_sj_apriltag_detect' "$WORK/symbols"
 grep -q 'OBJC_CLASS_.*SJArenaPanel' "$WORK/symbols"
@@ -58,29 +61,6 @@ cp Assets/Plugins/iOS/AprilTag-LICENSE.txt "$APP/AprilTag-LICENSE.txt"
 codesign --remove-signature "$APP/$EXE" 2>/dev/null || true
 rm -rf "$APP/_CodeSignature"
 # Update only changed ZIP entries, keeping unchanged Unity engine bytes and metadata.
-python3 - "$BASE" "$APP" "$EXE" "$ROOT/SkunkJam-unsigned.ipa" <<'PY'
-import pathlib,sys,zipfile,hashlib
-base,app,exe,out=map(pathlib.Path,sys.argv[1:]);prefix="Payload/"+app.name+"/"
-names=[str(exe),"Info.plist","RookLOD.b64","AprilTag-LICENSE.txt"]
-with zipfile.ZipFile(base) as a,zipfile.ZipFile(out,"w") as b:
-    updated=set()
-    for e in a.infolist():
-        if e.filename.startswith(prefix+"_CodeSignature/"):continue
-        name=e.filename.removeprefix(prefix)
-        if e.filename.startswith(prefix) and name in names:
-            data=(app/name).read_bytes();updated.add(name)
-        else:data=a.read(e)
-        if e.filename.endswith(".plist"):e.compress_type=zipfile.ZIP_STORED
-        b.writestr(e,data)
-    for name in set(names)-updated:
-        b.write(app/name,prefix+name,compress_type=zipfile.ZIP_DEFLATED)
-with zipfile.ZipFile(base) as a,zipfile.ZipFile(out) as b:
-    assert b.testzip() is None
-    old={e.filename:(e.CRC,e.file_size) for e in a.infolist() if e.filename.startswith(prefix+"Frameworks/")}
-    new={e.filename:(e.CRC,e.file_size) for e in b.infolist() if e.filename.startswith(prefix+"Frameworks/")}
-    assert old==new and old,"Unity framework contents changed"
-    print("Verified all existing framework entries unchanged:",len(old))
-    print("IPA size:",out.stat().st_size)
-PY
+python3 "$ROOT/Tools/package_v010_ipa.py" "$BASE" "$APP" "$EXE" "$ROOT/SkunkJam-unsigned.ipa"
 
 echo "::endgroup::"

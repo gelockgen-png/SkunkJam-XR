@@ -9,6 +9,7 @@ on:
       - 'Tools/extract_v010_entry.py'
       - 'Tools/patch_v010_launch.py'
       - 'Tools/UnityLaunchABI.h'
+      - 'Tools/package_v010_ipa.py'
       - 'Assets/Plugins/iOS/**'
       - 'Tools/ArenaMotion.h'
       - 'Tools/test_arena_motion.c'
@@ -31,6 +32,7 @@ jobs:
           bash -n Tools/build_v010_fast.sh
           python3 Tools/extract_v010_entry.py --self-test
           python3 Tools/patch_v010_launch.py --self-test
+          python3 Tools/package_v010_ipa.py --self-test
           python3 - <<'PY'
           import base64,zlib,hashlib
           raw=zlib.decompress(base64.b64decode(open("Assets/Plugins/iOS/RookLOD.b64","rb").read()))
