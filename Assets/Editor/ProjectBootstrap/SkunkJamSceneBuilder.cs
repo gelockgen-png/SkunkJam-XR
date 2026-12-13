@@ -50,7 +50,7 @@ namespace ProjectBootstrap
                 env.AddComponent<VirtualEnvironment>();
                 demo.EnvironmentRoot=env.transform;
                 env.transform.position=new Vector3(0,-1.35f,1.5f);
-                foreach(var file in new[]{"Assets/Resources/SJGame/RookSkin.bytes","Assets/Resources/SJGame/AR_Compact.json","Assets/Resources/SJGame/AR_Standard.json","Assets/Resources/SJGame/VertexSkin.shader"})
+                foreach(var file in new[]{"Assets/Resources/SJGame/RookSkin.bytes","Assets/Resources/SJGame/AR_Compact.json","Assets/Resources/SJGame/AR_Standard.json","Assets/Resources/SJGame/VertexSkin.shader","Assets/Resources/SJGame/SoftVapor.shader"})
                     if(!File.Exists(file))throw new Exception("Missing V011 gameplay asset: "+file);
                 BuildArena(env.transform);
                 // The original exhibit meshes are the collision geometry, including open doorways.

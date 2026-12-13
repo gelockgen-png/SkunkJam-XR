@@ -16,7 +16,7 @@ namespace CardboardXR.Demos {
         CoreServices core; Transform environment,player,viewItem,mag,slide,effect,grip,support;
         RectTransform hud,menu,quick; TMP_Text readout,selection; Action exitArena,apps; readonly SJControllerFusion tracking=new(); SJStickCalibration stickCal; readonly RaycastHit[] castHits=new RaycastHit[48]; readonly Collider[] overlapHits=new Collider[48]; bool quickOpen,stickLatched,clickHeld,clickLong,requestPulse,spawnReady; ScreenFade wallFade; M3Button[] menuButtons; float clickStart; int selected; string calMessage=""; float messageUntil; float heightOffset,reachOffset; Action[] actions; string[] labels; readonly int[] packet=new int[12];
         readonly List<Material> materials=new(); readonly List<Mesh> meshes=new(); readonly List<Transform> targets=new();
-        Avatar avatar; AudioSource audioSource; AudioClip click; Material sharedTint,mapPaint; SJGameShots shots; readonly List<Transform> originalScenery=new(); readonly List<Mesh> mapMeshes=new(); Transform mapGroup; int mapIndex,menuPage; bool sandbox,auto,triggerArmed; int hopSetting=2;
+        Avatar avatar; AudioSource audioSource; AudioClip click; Material sharedTint,mapPaint; SJGameShots shots; readonly List<Transform> originalScenery=new(); readonly List<Mesh> mapMeshes=new(); readonly List<Mesh> modelMeshes=new(); readonly List<(Transform target,float due)> respawns=new(); Transform mapGroup; int mapIndex,menuPage; bool sandbox,auto,triggerArmed; int hopSetting=2;
         Vector3 baseFeet,initialHead; Transform opticalMarker; bool markerMode=true; float visualBodyY; bool visualBodyReady; Quaternion bodyYaw=Quaternion.identity;
         bool running,primed,flip,compact=true; int presses,clicks,lastSeq,ammo=24,score;
         float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend;  Vector3 magHome,slideHome; float nextHud;
@@ -47,10 +47,10 @@ namespace CardboardXR.Demos {
             var sourceFade=core.Head.GetComponentInChildren<ScreenFade>(true);
             if(sourceFade!=null){var copy=Instantiate(sourceFade.gameObject,sourceFade.transform.parent,false);copy.name="Virtual wall view fade";wallFade=copy.GetComponent<ScreenFade>();wallFade.Alpha=0;}
             audioSource=gameObject.AddComponent<AudioSource>();audioSource.playOnAwake=false;audioSource.spatialBlend=0;audioSource.volume=.25f;
-            click=AudioClip.Create("Synthetic game click",2400,1,24000,false);var samples=new float[2400];var rng=new System.Random(19);
-            for(int i=0;i<samples.Length;i++)samples[i]=((float)rng.NextDouble()*2-1)*Mathf.Exp(-i/240f)*.32f;
+            click=AudioClip.Create("Synthetic game pop and vapor",2400,1,24000,false);var samples=new float[2400];var rng=new System.Random(19);
+            for(int i=0;i<samples.Length;i++){float t=i/24000f;float n=(float)rng.NextDouble()*2-1;samples[i]=n*Mathf.Exp(-t*110)*.30f+Mathf.Sin(t*2*Mathf.PI*210)*Mathf.Exp(-t*150)*.17f+n*Mathf.Exp(-t*35)*.055f;}
             click.SetData(samples,0);
-            shots=gameObject.AddComponent<SJGameShots>();shots.Init(core.Head,EnvCollider,OnGameHit);shots.Hop=hopSetting;
+            shots=gameObject.AddComponent<SJGameShots>();shots.Init(core.Head,EnvCollider,OnGameHit,()=>environment.position.y);shots.Hop=hopSetting;
             shots.Tracer=PlayerPrefs.GetInt("SJ.Game.Tracers",1)!=0;
             running=true;
 #if UNITY_IOS && !UNITY_EDITOR
@@ -69,6 +69,7 @@ namespace CardboardXR.Demos {
         static Vector3[] Vectors(float[] a){var v=new Vector3[a.Length/3];for(int i=0;i<v.Length;i++)v[i]=V(a,i*3);return v;}
         void BuildModel() {
             foreach(Transform child in viewItem) {child.gameObject.SetActive(false);Destroy(child.gameObject);}
+            foreach(var old in modelMeshes)if(old)Destroy(old);modelMeshes.Clear();
             mag=slide=effect=grip=support=null;
             var data=Resources.Load<TextAsset>(compact?"SJGame/AR_Compact":"SJGame/AR_Standard");
             if(data==null){Debug.LogError("Missing virtual game art");return;}
@@ -78,9 +79,9 @@ namespace CardboardXR.Demos {
                 if(part.name=="MagazineVisual"){mag=p;magHome=p.localPosition;}if(part.name=="SlideVisual"){slide=p;slideHome=p.localPosition;}
                 foreach(var md in part.meshes) {
                     var go=new GameObject(md.name);go.transform.SetParent(p,false);
-                    var mesh=new Mesh();mesh.vertices=Vectors(md.vertices);mesh.normals=Vectors(md.normals);mesh.triangles=md.triangles;mesh.RecalculateBounds();meshes.Add(mesh);
-                    go.AddComponent<MeshFilter>().sharedMesh=mesh;var mr=go.AddComponent<MeshRenderer>();var paint=Resources.Load<Shader>("SJGame/VertexSkin");
-                    if(paint!=null){var col=new Color32[mesh.vertexCount];var tone=(Color32)new Color(md.color[0],md.color[1],md.color[2],md.color[3]);for(int k=0;k<col.Length;k++)col[k]=tone;mesh.colors32=col;mr.sharedMaterial=new Material(paint);materials.Add(mr.sharedMaterial);}else mr.sharedMaterial=Tint(new Color(md.color[0],md.color[1],md.color[2],md.color[3]));mr.shadowCastingMode=ShadowCastingMode.Off;
+                    var mesh=new Mesh();mesh.vertices=Vectors(md.vertices);mesh.normals=Vectors(md.normals);mesh.triangles=md.triangles;mesh.RecalculateBounds();modelMeshes.Add(mesh);
+                    go.AddComponent<MeshFilter>().sharedMesh=mesh;var mr=go.AddComponent<MeshRenderer>();
+                    var col=new Color32[mesh.vertexCount];var tone=(Color32)new Color(md.color[0],md.color[1],md.color[2],md.color[3]);for(int k=0;k<col.Length;k++)col[k]=tone;mesh.colors32=col;mr.sharedMaterial=mapPaint;mr.shadowCastingMode=ShadowCastingMode.Off;
                 }
             }
             foreach(var a in m.anchors){var p=new GameObject(a.name).transform;p.SetParent(viewItem,false);p.localPosition=V(a.position);
@@ -93,11 +94,12 @@ namespace CardboardXR.Demos {
         void OnGameHit(Transform hit){
             if(hit==null||!targets.Contains(hit)||!hit.gameObject.activeSelf)return;
             score+=100;hit.gameObject.SetActive(false);
-            if(sandbox||targets.TrueForAll(x=>!x.gameObject.activeSelf))foreach(var target in targets)target.gameObject.SetActive(true);
+            if(sandbox)respawns.Add((hit,Time.unscaledTime+.45f));
+            else if(targets.TrueForAll(x=>!x.gameObject.activeSelf))foreach(var target in targets)respawns.Add((target,Time.unscaledTime+.8f));
         }
         void ChangeMap(){
             if(!spawnReady){ShowMessage("Wait for headset tracking");return;}
-            if(shots!=null)shots.Clear();
+            if(shots!=null)shots.Clear();respawns.Clear();
             foreach(var target in targets)if(target){target.gameObject.SetActive(false);Destroy(target.gameObject);}targets.Clear();
             if(mapGroup){mapGroup.gameObject.SetActive(false);Destroy(mapGroup.gameObject);mapGroup=null;}
             foreach(var mesh in mapMeshes)if(mesh)Destroy(mesh);mapMeshes.Clear();
@@ -118,7 +120,7 @@ namespace CardboardXR.Demos {
         public void FlipY(){flip=!flip;}
         public void ResetGrip(){tracking.Reset();ShowMessage("Reacquiring marker; no head-relative snap");}
         public string ToggleIMU()=>tracking.Toggle();
-        public void ResetScore(){score=0;ammo=24;reloadUntil=0;foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
+        public void ResetScore(){score=0;ammo=24;reloadUntil=0;respawns.Clear();if(shots!=null)shots.Clear();foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
         bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
         bool Blocked(Vector3 delta) {
             if(delta.sqrMagnitude<.000001f)return false;
@@ -176,6 +178,7 @@ namespace CardboardXR.Demos {
             }
             walkPhase+=walked*7.5f;walkBlend=Mathf.MoveTowards(walkBlend,walked>.0001f?1:0,Time.unscaledDeltaTime*5);
             float t=Time.unscaledTime;
+            for(int i=respawns.Count-1;i>=0;i--)if(t>=respawns[i].due){if(respawns[i].target)respawns[i].target.gameObject.SetActive(true);respawns.RemoveAt(i);}
             if(reloadUntil>0&&t>=reloadUntil){reloadUntil=0;ammo=24;}
             if(mag!=null)mag.localPosition=magHome+Vector3.down*(reloadUntil>0?.16f*Mathf.Sin(Mathf.Clamp01((reloadUntil-t)/.6f)*Mathf.PI):0);
             if(slide!=null){float phase=Mathf.Clamp01((t-shotTime)/.095f);slide.localPosition=slideHome+Vector3.back*(.035f*Mathf.Sin(phase*Mathf.PI));}
@@ -301,7 +304,7 @@ namespace CardboardXR.Demos {
             SJGameStop();
 #endif
             if(hud)Destroy(hud.gameObject);if(menu)Destroy(menu.gameObject);
-            if(opticalMarker)Destroy(opticalMarker.gameObject);if(player)Destroy(player.gameObject);if(viewItem)Destroy(viewItem.gameObject);if(shots){shots.Clear();Destroy(shots);}if(mapGroup)Destroy(mapGroup.gameObject);foreach(var mesh in mapMeshes)if(mesh)Destroy(mesh);if(audioSource)Destroy(audioSource);if(click)Destroy(click);
+            if(opticalMarker)Destroy(opticalMarker.gameObject);if(player)Destroy(player.gameObject);if(viewItem)Destroy(viewItem.gameObject);if(shots){shots.Clear();Destroy(shots);}if(mapGroup)Destroy(mapGroup.gameObject);foreach(var mesh in mapMeshes)if(mesh)Destroy(mesh);foreach(var mesh in modelMeshes)if(mesh)Destroy(mesh);if(audioSource)Destroy(audioSource);if(click)Destroy(click);
             foreach(var t in targets)if(t)Destroy(t.gameObject);foreach(var m in meshes)if(m)Destroy(m);foreach(var m in materials)if(m)Destroy(m);
         }
         void OnDestroy(){End();}

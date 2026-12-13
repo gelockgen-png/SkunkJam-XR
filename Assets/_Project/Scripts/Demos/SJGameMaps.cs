@@ -41,9 +41,9 @@ namespace CardboardXR.Demos {
         static void Solid(Art art,Transform root,string name,Vector3 p,Vector3 size,Color color){art.Box(p,size,color);Collision(root,name,p,size);}
         static void Label(Transform root,string value,Vector3 p,float size,Color color){
             var o=new GameObject("Sign "+value);o.transform.SetParent(root,false);o.transform.localPosition=p;
-            var text=o.AddComponent<TextMeshPro>();text.text=value;text.fontSize=size;text.color=color;text.alignment=TextAlignmentOptions.Center;text.rectTransform.sizeDelta=new Vector2(8,2);text.enableWordWrapping=false;
+            var text=o.AddComponent<TextMeshPro>();text.text=value;text.fontSize=size;text.color=color;text.alignment=TextAlignmentOptions.Center;text.rectTransform.sizeDelta=new Vector2(8,2);text.textWrappingMode=TextWrappingModes.NoWrap;
         }
-        static void Shell(Art a,Transform root,float width,float length,float depth){
+        static void Shell(Art a,Transform root,float width,float length){
             float center=(length-4)*.5f;
             a.Box(new Vector3(0,-.12f,center),new Vector3(width,.24f,length+4),Concrete);
             a.Box(new Vector3(0,3.5f,center),new Vector3(width,.16f,length+4),Dark);
@@ -74,12 +74,21 @@ namespace CardboardXR.Demos {
         public static void Build(int map,Transform root,Material paint,List<Mesh> owned,List<Transform> targets){
             var a=new Art();
             if(map==1){
-                Shell(a,root,10,24,0);
+                Shell(a,root,10,24);
                 // Stylized indoor neon exhibit: individually modeled panels, lanes, frames and signage.
+                for(int side=-1;side<=1;side+=2){
+                    for(int i=0;i<9;i++){
+                        float z=-1.5f+i*2.75f;
+                        a.Box(new Vector3(side*4.85f,1.83f,z),new Vector3(.06f,1.9f,2.36f),Dark);
+                        for(int k=0;k<5;k++)a.Box(new Vector3(side*4.80f,1.0f+k*.37f,z),new Vector3(.035f,.06f,2.19f),Steel);
+                        a.Box(new Vector3(side*4.78f,2.83f,z),new Vector3(.04f,.045f,2.33f),Teal);
+                    }
+                }
                 for(int i=0;i<5;i++){
                     float x=(i-2)*1.7f;
                     a.Box(new Vector3(x,.012f,11),new Vector3(.035f,.014f,22),Teal);
                     a.Box(new Vector3(x,.02f,-.7f),new Vector3(1.45f,.025f,.13f),Amber);
+                    a.Box(new Vector3(x,.025f,2.5f),new Vector3(1.5f,.02f,.06f),Amber);
                     a.Box(new Vector3(x,2.65f,23.75f),new Vector3(1.32f,.19f,.08f),Teal);
                     a.Box(new Vector3(x,1.25f,23.72f),new Vector3(1.35f,2.1f,.09f),Dark);
                     if(i%2==0)targets.Add(Target(root,new Vector3(x,1.25f,20-i),paint,owned,i+1));
@@ -95,10 +104,12 @@ namespace CardboardXR.Demos {
                     float x=(i-1.5f)*2.15f;
                     targets.Add(Target(root,new Vector3(x,1.2f,5.5f+i*.8f),paint,owned,10+i));
                 }
-                Label(root,"SKUNKJAM  /  NEON RANGE",new Vector3(0,2.8f,23.5f),6,White);
-                Label(root,"01     •     02     •     03     •     04     •     05",new Vector3(0,2.42f,23.5f),3,Teal);
+                a.Box(new Vector3(0,2.78f,23.56f),new Vector3(8.9f,.72f,.12f),Dark);
+                a.Box(new Vector3(0,3.13f,23.49f),new Vector3(8.8f,.035f,.03f),Teal);
+                Label(root,"SKUNKJAM  /  NEON RANGE",new Vector3(0,2.86f,23.47f),6,White);
+                Label(root,"01     •     02     •     03     •     04     •     05",new Vector3(0,2.53f,23.47f),3,Teal);
             }else{
-                Shell(a,root,18,20,0);
+                Shell(a,root,18,20);
                 // Authored freight scenery with asymmetric passages, panel ribs, crate frames and signs.
                 for(int side=-1;side<=1;side+=2){
                     for(int i=0;i<3;i++){
