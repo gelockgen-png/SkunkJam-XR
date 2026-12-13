@@ -1,0 +1,15 @@
+{
+    "name": "CardboardXR.Demos.TagLab",
+    "rootNamespace": "CardboardXR.Demos.TagLab",
+    "references": [
+        "CardboardXR.Demos",
+        "CardboardXR.Stereo",
+        "CardboardXR.Hands",
+        "CardboardXR.UI",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "Unity.XR.ARFoundation",
+        "Unity.XR.ARSubsystems"
+    ],
+    "autoReferenced": true
+}
