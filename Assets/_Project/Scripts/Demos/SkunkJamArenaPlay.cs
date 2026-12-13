@@ -62,7 +62,7 @@ namespace CardboardXR.Demos {
             click=AudioClip.Create("Synthetic game pop and vapor",2400,1,24000,false);var samples=new float[2400];var rng=new System.Random(19);
             for(int i=0;i<samples.Length;i++){float t=i/24000f;float n=(float)rng.NextDouble()*2-1;samples[i]=n*Mathf.Exp(-t*110)*.30f+Mathf.Sin(t*2*Mathf.PI*210)*Mathf.Exp(-t*150)*.17f+n*Mathf.Exp(-t*35)*.055f;}
             click.SetData(samples,0);
-            shots=gameObject.AddComponent<SJGameShots>();shots.Init(core.Head,EnvCollider,OnGameHit,()=>environment.position.y);shots.Hop=hopSetting;
+            shots=gameObject.AddComponent<SJGameShots>();shots.Init(core.Head,c=>EnvCollider(c)&&c.name!="Roof boundary",OnGameHit,()=>environment.position.y);shots.Hop=hopSetting;
             shots.Tracer=PlayerPrefs.GetInt("SJ.Game.Tracers",1)!=0;
             running=true;
 #if UNITY_IOS && !UNITY_EDITOR
