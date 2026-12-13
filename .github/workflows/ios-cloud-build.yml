@@ -3,8 +3,6 @@ name: CardboardXR iOS cloud build
 
 on:
   workflow_dispatch:
-  push:
-    branches: [skunkjam-v018-rooftop]
 
 permissions:
   contents: read

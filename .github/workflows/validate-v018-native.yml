@@ -1,0 +1,23 @@
+name: V018 native optical preflight
+on:
+  push:
+    branches: [skunkjam-v018-rooftop]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile AprilTag library
+        run: bash Tools/build_apriltag_ios.sh
+      - name: Compile native AR and BLE bridges
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for name in SkunkJamInputLab SkunkJamTagLab; do
+            xcrun --sdk iphoneos clang -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -c "Assets/Plugins/iOS/$name.m" -o "$RUNNER_TEMP/$name.o"
+          done
+          xcrun nm "$RUNNER_TEMP/SkunkJamTagLab.o" | grep SJOpticalPoll
