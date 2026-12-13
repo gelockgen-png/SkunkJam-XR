@@ -10,13 +10,20 @@ namespace CardboardXR.Demos {
   int lastSerial,lastSeq=-1,biasCount,axisPreset;
   int guide=-1,guideStill; Vector3 guideBias,guideSum,yawRaw; Vector3 sensorX,sensorY,sensorZ; bool mountingReady,imuPreviewReady; Quaternion imuPreview=Quaternion.identity; public string GuidePrompt{get;private set;}=""; public bool Guiding=>guide>=0;float lastFix=-100,lastFrame,lastPacket,stillSince;
   bool initialized,calibrated,requested=true,enabled=true,renderReady; Vector3 renderPosition; Quaternion renderRotation; float renderAt;public string State{get;private set;}="FIND TAG";
-  public bool HasPose=>initialized&&calibrated&&Time.unscaledTime-lastFix<.75f;
+  public bool HasPose=>initialized&&calibrated;
+  public bool Fresh=>initialized&&Time.unscaledTime-lastFix<.22f;
+  public bool CanRegister=>Fresh&&stableFixes>=4&&!Guiding;
+  int stableFixes;
+  [Serializable] class Registration {public Vector3 offset;public Quaternion rotation;}
+  const string RegistrationKey="SJ.VirtualRegistration.V017";
+  void LoadRegistration(){if(!PlayerPrefs.HasKey(RegistrationKey))return;try{var m=JsonUtility.FromJson<Registration>(PlayerPrefs.GetString(RegistrationKey));if(m!=null&&m.offset.sqrMagnitude<.36f&&m.rotation.x*m.rotation.x+m.rotation.y*m.rotation.y+m.rotation.z*m.rotation.z+m.rotation.w*m.rotation.w>.9f){modelOffset=m.offset;modelFromTag=Unit(m.rotation);calibrated=true;}}catch(ArgumentException){calibrated=false;}}
+  public bool RegisterVirtualPose(HeadPoseFusion head,Pose desired){if(!CanRegister||!head.IsArTracking)return false;Pose w=head.SessionToWorld;Quaternion inv=Quaternion.Inverse(w.rotation);Vector3 local=inv*(desired.position-w.position);Vector3 offset=Quaternion.Inverse(rotation)*(local-position);if(offset.sqrMagnitude>.36f)return false;modelOffset=offset;modelFromTag=Unit(Quaternion.Inverse(rotation)*inv*desired.rotation);calibrated=true;requested=false;renderReady=false;PlayerPrefs.SetString(RegistrationKey,JsonUtility.ToJson(new Registration{offset=modelOffset,rotation=modelFromTag}));PlayerPrefs.Save();return true;}
 #if UNITY_IOS && !UNITY_EDITOR
   [DllImport("__Internal")] static extern void SJOpticalStart();
   [DllImport("__Internal")] static extern void SJOpticalStop();
   [DllImport("__Internal")] static extern int SJOpticalPoll([Out]float[] data);
 #endif
-  public void Start(){LoadMounting();
+  public void Start(){LoadMounting();LoadRegistration();
 #if UNITY_IOS && !UNITY_EDITOR
    SJOpticalStart();
 #endif
@@ -26,8 +33,8 @@ namespace CardboardXR.Demos {
    SJOpticalStop();
 #endif
   }
-  public void SetDiagnostic(bool value){enabled=value;Reset();State=value?"FIND TAG":"FIXED GAME VIEW";}
-  public void Reset(){requested=false;calibrated=false;initialized=false;lastSerial=0;lastSeq=-1;biasCount=0;gyroBias=Vector3.zero;velocity=Vector3.zero;lastFix=-100;renderReady=false;imuPreviewReady=false;}
+  public void SetDiagnostic(bool value){if(enabled==value)return;enabled=value;lastSeq=-1;velocity=Vector3.zero;State=value?"FIND TAG":"FIXED GAME VIEW";}
+  public void Reset(){requested=false;lastSeq=-1;stableFixes=0;velocity=Vector3.zero;lastFix=-100;imuPreviewReady=false;}
   public int AxisNumber=>axisPreset+1;
   public string CycleAxes(){BeginGuide();return GuidePrompt;}
   public string Toggle(){enabled=!enabled;Reset();return enabled?"Optical + IMU":"Head-relative preview";}
@@ -60,35 +67,28 @@ namespace CardboardXR.Demos {
      if(imu&&mountingReady&&calibrated&&!Guiding&&now-lastPacket<.12f)q=Unit(q*Delta(modelFromTag*lastGyro,Mathf.Min(age,.10f)));
      float elapsed=Mathf.Clamp(now-lastFix,.02f,.15f);
      bool reacquire=!initialized||now-lastFix>.35f;
-     if(reacquire){position=p;rotation=q;velocity=Vector3.zero;initialized=true;}
+     if(reacquire){position=p;rotation=q;velocity=Vector3.zero;initialized=true;stableFixes=1;}
      else if(Vector3.Distance(position,p)<.35f&&Quaternion.Angle(rotation,q)<75){
+      stableFixes=Vector3.Distance(position,p)<.045f&&Quaternion.Angle(rotation,q)<12?Mathf.Min(stableFixes+1,20):0;
       Vector3 prev=position;float gain=1-Mathf.Exp(-elapsed*(Vector3.Distance(position,p)>.035f?20:10));
       position=Vector3.Lerp(position,p,gain);velocity=Vector3.ClampMagnitude(Vector3.Lerp(velocity,(position-prev)/elapsed,.35f),2);
       rotation=Unit(Quaternion.Slerp(rotation,q,1-Mathf.Exp(-elapsed*(imu&&mountingReady?8:18))));
-     }else{State="REJECTED TAG";return;}
+     }else{stableFixes=0;State="REJECTED TAG";return;}
      lastFix=now;
-     if(requested&&!Guiding){
-      Pose world=head.SessionToWorld;
-      Quaternion inv=Quaternion.Inverse(world.rotation);
-      Vector3 localGoal=inv*(neutral.position-world.position);
-      Quaternion localRot=inv*neutral.rotation;
-      modelOffset=Vector3.ClampMagnitude(Quaternion.Inverse(rotation)*(localGoal-position),.45f);
-      modelFromTag=Quaternion.Inverse(rotation)*localRot;
-      requested=false;calibrated=true;
-     }
+
     }
    }
    float stale=now-lastFix;
-   State=Guiding?GuidePrompt:!initialized?"FIND TAG":stale<.18f?"MARKER LIVE":"MARKER HELD / WAITING";
+   State=Guiding?GuidePrompt:!initialized?"FIND TAG":!calibrated?(CanRegister?"READY TO ALIGN":"HOLD CONTROLLER STILL"):stale<.22f?"TRACKED":stale<.35f&&mountingReady?"IMU COAST":"TRACKING HELD";
   }
   public bool TryMarkerPose(HeadPoseFusion head,out Pose pose){pose=default;if(!enabled||!initialized||!head.IsArTracking||Time.unscaledTime-lastFix>.18f)return false;Pose w=head.SessionToWorld;pose=new Pose(w.position+w.rotation*position,w.rotation*rotation);return true;}
   public bool TryPose(HeadPoseFusion head,out Pose pose){
-   pose=default;if(!enabled||!HasPose||!head.IsArTracking){renderReady=false;return false;}
+   pose=default;if(!enabled||!HasPose)return false;
    Pose w=head.SessionToWorld;float age=Mathf.Clamp(Time.unscaledTime-lastFix,0,.065f);
    Vector3 p=position+(Time.unscaledTime-lastFix<.18f?velocity*age:Vector3.zero)+rotation*modelOffset;
    float now=Time.unscaledTime;float dt=Mathf.Clamp(now-renderAt,0,.05f);renderAt=now;
    Quaternion q=rotation*modelFromTag;
-   if(!renderReady){renderPosition=p;renderRotation=q;renderReady=true;}else{renderPosition=Vector3.Lerp(renderPosition,p,1-Mathf.Exp(-dt*24));renderRotation=Quaternion.Slerp(renderRotation,q,1-Mathf.Exp(-dt*36));}
+   if(!renderReady){renderPosition=p;renderRotation=q;renderReady=true;}else if(head.IsArTracking&&Time.unscaledTime-lastFix<.35f){renderPosition=Vector3.MoveTowards(renderPosition,Vector3.Lerp(renderPosition,p,1-Mathf.Exp(-dt*24)),dt*3f);renderRotation=Quaternion.RotateTowards(renderRotation,q,dt*480f);}
    pose=new Pose(w.position+w.rotation*renderPosition,w.rotation*renderRotation);return true;
   }
 
