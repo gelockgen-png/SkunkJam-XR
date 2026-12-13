@@ -1,0 +1,9 @@
+# Phone-only multi-face AprilTag lab
+Branch from original main; no laptop bridge, LEDs, Wi-Fi, or ESP32 required.
+Build via the existing iOS cloud workflow, selecting branch phone-apriltag-v2. Native AprilTag v3.4.5 pinned to commit 94be783968e5091bcc9972c72c84fd63efce2935 is built first. For a local Mac build, run bash Tools/apriltag/build_ios.sh before opening Unity. No native binaries committed.
+
+Assembly convention: neutral hollow cube, ID 0 front (+Z), 1 left (-X), 2 right (+X), 3 back (-Z), 4 top (+Y). All side tags upright, top tag upper edge toward the back (-Z). Black squares 47.2 mm, assembled outside size 60 mm defaults. These are assumptions from the earlier print; measure your actual parts. Software constants must be adjusted if sizes differ. Every face has a fixed transform to the same cube center. No curved surfaces. No extra electronics.
+
+Open AprilTag Tracking in the app library. Verify all three colored axes with the headset off, using a stationary neutral object: blue +Z, green +Y, red +X. Cycle camera axes if raw sensor axes are wrong; 0 uses existing hand-tracker display matrix. Do not rely on tracking until validated. Recenter controller aligns orientation to the headset's current view, without overwriting absolute position; Reset orientation restores raw optical axes. Existing head recenter is untouched. There was no controller recenter implementation on main; this is a new one.
+
+Optical-only. Up to 30 requests/sec, actual Hz reported. Grayscale detector uses the existing AR camera frame, not a second capture session. Timestamp-matching, per-face pose transforms, confidence weighting, agreement rejection and adaptive smoothing. Hide visualization after 150 ms without accepted optical pose. No absolute tracking when the entire cube is out of view. No completed airsoft game or SteamVR integration in this change. Native build, image axes, tag sizing, real hardware performance and calibration need verification. 

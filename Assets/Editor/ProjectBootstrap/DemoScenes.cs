@@ -51,6 +51,7 @@ namespace ProjectBootstrap
             EnsurePaint();
             EnsureRush();
             EnsurePortal();
+            EnsureTagLab();
             AssetDatabase.SaveAssets();
             return catalog;
         }
@@ -93,7 +94,22 @@ namespace ProjectBootstrap
                 {
                     SixDof = Need.On, Passthrough = Need.On, Hands = Need.On,
                 });
+            EnsureEntry(catalog, "tag-lab", "AprilTag Tracking",
+                "Phone-only five-face optical tracking test with controller orientation recenter.",
+                "Assets/_Project/Demos/TagLab/TagLab.unity",
+                new DemoRequirements { SixDof = Need.On, Passthrough = Need.On, Hands = Need.Off });
             return catalog;
+        }
+
+        static void EnsureTagLab()
+        {
+            const string folder = "Assets/_Project/Demos/TagLab";
+            const string path = folder + "/TagLab.unity";
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null) return;
+            StereoBuilder.EnsureFolder(folder);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("AprilTag Tracking").AddComponent<CardboardXR.Demos.TagLab.TagLabDemo>();
+            EditorSceneManager.SaveScene(scene, path);
         }
 
         static void EnsureEntry(DemoCatalog catalog, string id, string title, string description, string scenePath,
