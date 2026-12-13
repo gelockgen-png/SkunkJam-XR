@@ -56,6 +56,8 @@ namespace CardboardXR.Demos.HybridTracking
         int calibrated, balls;
         string source = "NONE";
         float nextFrame;
+        Pose lastWorld;
+        bool haveWorld;
         const float Fresh = 0.35f;
         const float OrientationFresh = 0.35f;
 
@@ -132,7 +134,7 @@ namespace CardboardXR.Demos.HybridTracking
             catch (Exception ex) { imu?.Close(); imu = null; detail = "IMU port unavailable: " + ex.Message; return; }
             connected = true;
             reset = true; // External world calibration is valid only for this AR session.
-            haveSeq = havePos = haveRotation = false;
+            haveSeq = havePos = haveRotation = haveWorld = false;
             lastOptical = lastTag = lastImu = lastResponse = -100;
             wasFresh = false;
             misses = recoveries = 0;
@@ -168,6 +170,17 @@ namespace CardboardXR.Demos.HybridTracking
                     && ar.TryGetLatest(out var sample))
                 {
                     var world = core.Fusion.SessionToWorld;
+                    if (haveWorld && (Vector3.Distance(world.position,lastWorld.position) > .03f
+                        || Quaternion.Angle(world.rotation,lastWorld.rotation) > 2f))
+                    {
+                        meta.reset = true;
+                        meta.calibrate = false;
+                        reset = true;
+                        calibrate = false;
+                        havePos = false;
+                        lastOptical = -100;
+                    }
+                    if (!haveWorld || meta.reset) { lastWorld = world; haveWorld = true; }
                     var q = world.rotation * sample.rotation;
                     meta.cameraValid = true;
                     meta.origin = world.position + world.rotation * sample.position;
@@ -250,6 +263,10 @@ namespace CardboardXR.Demos.HybridTracking
             !float.IsNaN(v.x) && !float.IsNaN(v.y) && !float.IsNaN(v.z)
             && !float.IsInfinity(v.x) && !float.IsInfinity(v.y) && !float.IsInfinity(v.z)
             && v.sqrMagnitude < 10000;
+        static bool FiniteGyro(Vector3 v) =>
+            !float.IsNaN(v.x) && !float.IsNaN(v.y) && !float.IsNaN(v.z)
+            && !float.IsInfinity(v.x) && !float.IsInfinity(v.y) && !float.IsInfinity(v.z)
+            && v.sqrMagnitude < 900f * 900f;
         void ReadImu()
         {
             if (imu == null) return;
@@ -262,7 +279,7 @@ namespace CardboardXR.Demos.HybridTracking
                     var data = imu.Receive(ref sender);
                     if (data.Length > 256) continue;
                     var s = JsonUtility.FromJson<Imu>(Encoding.ASCII.GetString(data));
-                    if (s == null || !Finite(new Vector3(s.x, s.y, s.z))
+                    if (s == null || !FiniteGyro(new Vector3(s.x, s.y, s.z))
                         || float.IsNaN(s.dt) || s.dt <= 0 || s.dt > .05f) continue;
                     if (haveSeq && unchecked((int)(s.seq - seq)) <= 0 && Time.unscaledTime - lastImu < 1f) continue;
                     seq = s.seq; haveSeq = true; lastImu = Time.unscaledTime;
