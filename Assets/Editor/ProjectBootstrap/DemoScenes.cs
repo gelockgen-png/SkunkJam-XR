@@ -51,6 +51,7 @@ namespace ProjectBootstrap
             EnsurePaint();
             EnsureRush();
             EnsurePortal();
+            EnsureHybridTracking();
             AssetDatabase.SaveAssets();
             return catalog;
         }
@@ -93,7 +94,22 @@ namespace ProjectBootstrap
                 {
                     SixDof = Need.On, Passthrough = Need.On, Hands = Need.On,
                 });
+            EnsureEntry(catalog, "hybrid-tracking", "Hybrid Tracking Lab",
+                "Test a tracked controller with AprilTag, LED ball, external cameras and ESP32 IMU. Includes a virtual orb-touch challenge.",
+                "Assets/_Project/Demos/HybridTracking/HybridTracking.unity",
+                new DemoRequirements { SixDof = Need.On, Passthrough = Need.On, Hands = Need.Off });
             return catalog;
+        }
+
+        static void EnsureHybridTracking()
+        {
+            const string folder = "Assets/_Project/Demos/HybridTracking";
+            const string path = folder + "/HybridTracking.unity";
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null) return;
+            StereoBuilder.EnsureFolder(folder);
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("Hybrid Tracking Lab").AddComponent<CardboardXR.Demos.HybridTracking.HybridTrackingDemo>();
+            EditorSceneManager.SaveScene(scene, path);
         }
 
         static void EnsureEntry(DemoCatalog catalog, string id, string title, string description, string scenePath,

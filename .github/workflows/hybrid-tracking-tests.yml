@@ -1,0 +1,22 @@
+name: Hybrid tracking Python tests
+on:
+  pull_request:
+    paths:
+      - 'Tools/hybrid_tracking/**'
+      - '.github/workflows/hybrid-tracking-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Tools/hybrid_tracking
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install opencv-contrib-python-headless numpy flask
+      - run: python -m unittest -v test_bridge.py
