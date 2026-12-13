@@ -4,6 +4,7 @@
 #import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
 #import <simd/simd.h>
+#include <math.h>
 
 typedef NS_ENUM(NSInteger, LabPhase) { Idle, Baseline, Concurrent, Recovery, NativeUltra, Finished };
 static double Now(void){return CACurrentMediaTime();}
@@ -38,7 +39,7 @@ static NSString *TrackingName(ARCamera *c){
     NSTimer *_timer;
     NSMutableArray<NSString *> *_events,*_results,*_formats;
     LabPhase _phase;
-    BOOL _running,_arInterrupted,_auxInterrupted,_auxFailed,_baselinePass,_dualPass,_recoveryPass,_nativePass,_dualEvaluated,_nativeEvaluated,_aborted;
+    BOOL _baselineWide,_dualMotionMissing; BOOL _running,_arInterrupted,_auxInterrupted,_auxFailed,_baselinePass,_dualPass,_recoveryPass,_nativePass,_dualEvaluated,_nativeEvaluated,_aborted;
     double _phaseAt,_arLast,_auxLast,_arTimestamp,_auxTimestamp,_arPreviewAt,_auxPreviewAt,_sampleAt;
     NSUInteger _arCount,_auxCount,_prevAR,_prevAux,_samples,_good,_streak,_best,_arFrames,_auxFrames,_arInterruptions,_auxInterruptions;
     double _arHz,_auxHz,_sampleSeconds,_minAR,_minAux,_arFov,_auxFov;
@@ -79,7 +80,7 @@ static NSString *TrackingName(ARCamera *c){
     UIStackView *right=[self stack:@[_auxImage,_auxInfo] vertical:YES spacing:5];
     UIStackView *feeds=[self stack:@[left,right] vertical:NO spacing:10];feeds.distribution=UIStackViewDistributionFillEqually;
     _summary=[self label:14 color:dim];_summary.text=@"No result yet. Two previews alone do not count as a pass.";
-    _details=[self label:11 color:dim];_details.text=@"Hold the phone by hand in a well-lit room. Slowly move it side to side during each test. No controller required.";
+    _details=[self label:11 color:dim];_details.text=@"Hold the phone by hand in a well-lit room. Slowly translate it side to side by 15–30 cm during every test. No controller required.";
     _start=[self button:@"RUN TEST" action:@selector(runPressed)];_copy=[self button:@"COPY REPORT" action:@selector(copyPressed)];
     UIStackView *buttons=[self stack:@[_start,_copy] vertical:NO spacing:10];buttons.distribution=UIStackViewDistributionFillEqually;
     UIStackView *layout=[self stack:@[_headline,_stage,feeds,_summary,_details,buttons] vertical:YES spacing:7];
@@ -113,7 +114,7 @@ static NSString *TrackingName(ARCamera *c){
 - (void)begin {
     [_events removeAllObjects];[_results removeAllObjects];[_formats removeAllObjects];_report=nil;
     _wideFormat=nil;_ultraFormat=nil;_baselinePass=_dualPass=_recoveryPass=_nativePass=_dualEvaluated=_nativeEvaluated=_aborted=NO;
-    _arInterrupted=_auxInterrupted=_auxFailed=NO;_arInterruptions=_auxInterruptions=0;
+    _arInterrupted=_auxInterrupted=_auxFailed=NO;_arInterruptions=_auxInterruptions=0;_baselineWide=NO;_dualMotionMissing=NO;_arLast=_auxLast=_arTimestamp=_auxTimestamp=0;_arImage.image=nil;_auxImage.image=nil;
     if(!ARWorldTrackingConfiguration.isSupported){_stage.text=@"AR WORLD TRACKING UNSUPPORTED";_stage.textColor=UIColor.systemRedColor;_report=@"FAIL: ARWorldTrackingConfiguration not supported.";return;}
     for(ARVideoFormat *f in ARWorldTrackingConfiguration.supportedVideoFormats){
         NSString *type=f.captureDeviceType?:@"unknown";
@@ -128,6 +129,7 @@ static NSString *TrackingName(ARCamera *c){
     ARWorldTrackingConfiguration *c=[ARWorldTrackingConfiguration new];
     c.worldAlignment=ARWorldAlignmentGravity;
     if(format)c.videoFormat=format;
+    if(_phase==Baseline)_baselineWide=[c.videoFormat.captureDeviceType isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera];
     [_ar runWithConfiguration:c options:reset?(ARSessionRunOptionResetTracking|ARSessionRunOptionRemoveExistingAnchors):0];
     [self event:[NSString stringWithFormat:@"AR config %@ %ld fps",c.videoFormat.captureDeviceType,(long)c.videoFormat.framesPerSecond]];
 }
@@ -156,7 +158,9 @@ static NSString *TrackingName(ARCamera *c){
         AVCaptureConnection *connection=[out connectionWithMediaType:AVMediaTypeVideo];
         if(connection.isVideoOrientationSupported)connection.videoOrientation=AVCaptureVideoOrientationLandscapeRight;
         [s commitConfiguration];
-        dispatch_sync(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_aux=s;self->_auxOutput=out;}});
+        __block BOOL accepted=NO;
+        dispatch_sync(dispatch_get_main_queue(),^{if(gen==self->_generation&&self->_running&&self->_phase==Concurrent){self->_aux=s;self->_auxOutput=out;accepted=YES;}});
+        if(!accepted){[out setSampleBufferDelegate:nil queue:NULL];return;}
         [s startRunning];
         BOOL ok=s.isRunning;float fov=device.activeFormat.videoFieldOfView;NSString *name=device.localizedName;
         dispatch_async(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_auxFailed=!ok;self->_auxFov=fov;self->_auxDescription=[NSString stringWithFormat:@"%@ • %@",name,ok?@"running":@"failed to start"];[self event:self->_auxDescription];}});
@@ -182,7 +186,7 @@ static NSString *TrackingName(ARCamera *c){
 }
 - (void)session:(ARSession *)session didUpdateFrame:(ARFrame *)frame {
     if(!_running||frame.timestamp<=_arTimestamp)return;
-    double now=Now();_arTimestamp=frame.timestamp;_arLast=now;_arCount++;
+    double now=Now();if(now-frame.timestamp>.35||frame.timestamp-now>.1)return;_arTimestamp=frame.timestamp;_arLast=frame.timestamp;_arCount++;
     _tracking=TrackingName(frame.camera);_arInterrupted=NO;
     float fx=frame.camera.intrinsics.columns[0].x;_arFov=fx>0?2*atan(frame.camera.imageResolution.width/(2*fx))*180/M_PI:0;
     simd_float3 p=frame.camera.transform.columns[3].xyz;
@@ -228,10 +232,12 @@ static NSString *TrackingName(ARCamera *c){
     _arInfo.textColor=arFresh?UIColor.systemGreenColor:UIColor.systemOrangeColor;
     _auxInfo.text=[NSString stringWithFormat:@"0.5x  %.0f FPS  |  %.0f° spec.\n%@",_auxHz,_auxFov,_auxDescription?:@""];
     _auxInfo.textColor=auxFresh?UIColor.systemGreenColor:UIColor.systemOrangeColor;
-    _details.text=[NSString stringWithFormat:@"Normal live samples: %lu/%lu. Keep moving phone gently. Native ultrawide format: %@.",(unsigned long)_good,(unsigned long)_samples,_ultraFormat?@"YES":@"NO"];
+    _details.text=[NSString stringWithFormat:@"Normal live samples: %lu/%lu. Move phone side to side (15–30 cm). Native ultrawide format: %@.",(unsigned long)_good,(unsigned long)_samples,_ultraFormat?@"YES":@"NO"];
     if(elapsed<duration)return;
-    BOOL pass=_samples>=24&&_good>=(NSUInteger)ceil(_samples*.9)&&_best>=12;
-    NSString *line=[NSString stringWithFormat:@"%@: %@ | good %lu/%lu | avg AR %.1f fps | avg AUX %.1f fps | motion %.1f cm",[self phaseName],pass?@"PASS":@"FAIL",(unsigned long)_good,(unsigned long)_samples,_sampleSeconds>0?_arFrames/_sampleSeconds:0,_sampleSeconds>0?_auxFrames/_sampleSeconds:0,_movement*100];
+    BOOL flowOK=_samples>=24&&_good>=(NSUInteger)ceil(_samples*.9)&&_best>=12;
+    BOOL pass=flowOK&&_movement>=.05f;
+    if(_phase==Concurrent)_dualMotionMissing=flowOK&&!pass;
+    NSString *line=[NSString stringWithFormat:@"%@: %@ | good %lu/%lu | avg AR %.1f fps | avg AUX %.1f fps | motion %.1f cm",[self phaseName],pass?@"PASS":flowOK?@"INCONCLUSIVE: MOVE PHONE MORE":@"FAIL",(unsigned long)_good,(unsigned long)_samples,_sampleSeconds>0?_arFrames/_sampleSeconds:0,_sampleSeconds>0?_auxFrames/_sampleSeconds:0,_movement*100];
     [_results addObject:line];
     if(_phase==Baseline){_baselinePass=pass;[self enter:Concurrent];}
     else if(_phase==Concurrent){_dualEvaluated=YES;_dualPass=pass;[self enter:Recovery];}
@@ -240,17 +246,18 @@ static NSString *TrackingName(ARCamera *c){
 }
 - (void)finish {
     _running=NO;[_ar pause];[self stopAuxThen:nil];_phase=Finished;
-    BOOL concurrentOK=_baselinePass&&_dualEvaluated&&_dualPass&&_recoveryPass;
+    BOOL concurrentOK=_baselineWide&&_baselinePass&&_dualEvaluated&&_dualPass&&_recoveryPass;
+    BOOL inconclusive=!_baselineWide||!_baselinePass||_dualMotionMissing;
     BOOL nativeOK=_nativeEvaluated&&_nativePass;
-    NSString *verdict=_aborted?@"INCONCLUSIVE — test stopped":concurrentOK?@"PASS — concurrent cameras":nativeOK?@"PASS — native ultrawide ARKit":!_baselinePass?@"INCONCLUSIVE — baseline failed":@"FAIL — concurrent capture";
-    _stage.text=verdict;_stage.textColor=_aborted?UIColor.systemOrangeColor:(concurrentOK||nativeOK)?UIColor.systemGreenColor:!_baselinePass?UIColor.systemOrangeColor:UIColor.systemRedColor;
+    NSString *verdict=_aborted?@"INCONCLUSIVE — test stopped":concurrentOK?@"PASS — concurrent cameras":nativeOK?@"PASS — native ultrawide ARKit":inconclusive?@"INCONCLUSIVE — check report":@"FAIL — concurrent capture";
+    _stage.text=verdict;_stage.textColor=_aborted?UIColor.systemOrangeColor:(concurrentOK||nativeOK)?UIColor.systemGreenColor:inconclusive?UIColor.systemOrangeColor:UIColor.systemRedColor;
     NSString *native=_ultraFormat?(_nativeEvaluated?(_nativePass?@"PASS":@"FAIL"):@"NOT TESTED"):@"NOT EXPOSED";
-    NSString *dual=!_dualEvaluated?@"NOT TESTED":!_baselinePass?@"INCONCLUSIVE":concurrentOK?@"PASS":@"FAIL";
+    NSString *dual=!_dualEvaluated?@"NOT TESTED":inconclusive?@"INCONCLUSIVE":concurrentOK?@"PASS":@"FAIL";
     _summary.text=[NSString stringWithFormat:@"Simultaneous 1x + 0.5x: %@\nNative 0.5x ARKit: %@\nARKit recovery: %@",dual,native,_recoveryPass?@"PASS":@"NOT VERIFIED"];
     _summary.textColor=_stage.textColor;
     _details.text=@"Tap COPY REPORT and paste the text into chat. No video or diagnostic data is transmitted.";
     [_start setTitle:@"RUN AGAIN" forState:UIControlStateNormal];
-    _report=[NSString stringWithFormat:@"SkunkJam Camera Lab 2.0\n%@\nDevice: %@ | iOS %@\nMultiCam capability: %@\nConcurrent: %@ | Native: %@\nAR interruptions: %lu | Aux interruptions: %lu\nThermal state: %ld\nCriteria: fresh AR >=15 fps, NORMAL; aux >=10 fps; >=90%% good quarter-second samples, >=12 consecutive; baseline and recovery required for concurrent pass.\n\nSTAGES\n%@\n\nWORLD TRACKING FORMATS\n%@\n\nEVENTS\n%@\n\nShort camera feasibility test only; does not validate tracking accuracy or game integration.",verdict,UIDevice.currentDevice.model,UIDevice.currentDevice.systemVersion,AVCaptureMultiCamSession.isMultiCamSupported?@"YES":@"NO",dual,native,(unsigned long)_arInterruptions,(unsigned long)_auxInterruptions,(long)NSProcessInfo.processInfo.thermalState,[_results componentsJoinedByString:@"\n"],[_formats componentsJoinedByString:@"\n"],[_events componentsJoinedByString:@"\n"]];
+    _report=[NSString stringWithFormat:@"SkunkJam Camera Lab 2.0\n%@\nDevice: %@ | iOS %@\nMultiCam capability: %@\nConcurrent: %@ | Native: %@\nAR interruptions: %lu | Aux interruptions: %lu\nThermal state: %ld\nCriteria: fresh AR >=15 fps, NORMAL; aux >=10 fps; >=90%% good quarter-second samples, >=12 consecutive; verified wide baseline and recovery required for concurrent pass; at least 5 cm reported translation in each passing stage.\n\nSTAGES\n%@\n\nWORLD TRACKING FORMATS\n%@\n\nEVENTS\n%@\n\nShort camera feasibility test only; does not validate tracking accuracy or game integration.",verdict,UIDevice.currentDevice.model,UIDevice.currentDevice.systemVersion,AVCaptureMultiCamSession.isMultiCamSupported?@"YES":@"NO",dual,native,(unsigned long)_arInterruptions,(unsigned long)_auxInterruptions,(long)NSProcessInfo.processInfo.thermalState,[_results componentsJoinedByString:@"\n"],[_formats componentsJoinedByString:@"\n"],[_events componentsJoinedByString:@"\n"]];
 }
 - (void)abortTest:(NSString *)reason {if(!_running)return;_aborted=YES;[self event:reason];[self finish];}
 - (void)willResign:(NSNotification *)n {if(_running)[self abortTest:@"App left foreground"];}
