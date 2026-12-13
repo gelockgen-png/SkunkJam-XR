@@ -1,0 +1,12 @@
+{
+  "tag_m": 0.06,
+  "ball_m": 0.04,
+  "ball_offset_m": [
+    0,
+    -0.065,
+    0
+  ],
+  "flip_main": true,
+  "main_roll_deg": 0,
+  "cameras": []
+}
