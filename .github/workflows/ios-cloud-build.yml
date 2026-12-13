@@ -3,6 +3,8 @@ name: CardboardXR iOS cloud build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [skunkjam-v018-rooftop]
 
 permissions:
   contents: read
@@ -15,6 +17,15 @@ jobs:
     steps:
       - name: Check out project
         uses: actions/checkout@v4
+
+      - name: Verify original gameplay source assets are present
+        run: |
+          for path in Assets/Resources/SJGame/RookSkin.bytes Assets/Resources/SJGame/AR_Compact.json Assets/Resources/SJGame/AR_Standard.json; do
+            test -s "$path" || { echo "::error file=$path::Missing original locally exported gameplay asset. Restore V017 Unity source assets before building."; exit 1; }
+          done
+          test -d Assets/SkunkJamXRKit || { echo '::error::Missing original Arena Kit source'; exit 1; }
+      - name: Build native AprilTag library
+        run: bash Tools/build_apriltag_ios.sh
 
       - name: Build Unity iOS Xcode project
         uses: game-ci/unity-builder@v4

@@ -6,7 +6,7 @@ namespace CardboardXR.Demos {
     // Authored game scenery. Nothing here is an exportable physical device or real-world range design.
     internal static class SJGameMaps {
         static readonly Color Concrete=new Color(.28f,.32f,.35f),Dark=new Color(.085f,.11f,.14f),Steel=new Color(.34f,.43f,.48f),Teal=new Color(.07f,.58f,.62f),Amber=new Color(.92f,.58f,.19f),Wood=new Color(.58f,.39f,.22f),White=new Color(.88f,.91f,.92f);
-        internal static readonly string[] Names={"ORIGINAL WAREHOUSE","NEON RANGE","FREIGHT DEPOT"};
+        internal static readonly string[] Names={"ORIGINAL WAREHOUSE","NEON RANGE","FREIGHT DEPOT","ROOFTOP SKYLINE"};
         sealed class Art {
             readonly List<Vector3> v=new();readonly List<int> t=new();readonly List<Color> c=new();
             public void Quad(Vector3 a,Vector3 b,Vector3 d,Vector3 e,Color color){
@@ -73,7 +73,39 @@ namespace CardboardXR.Demos {
         }
         public static void Build(int map,Transform root,Material paint,List<Mesh> owned,List<Transform> targets){
             var a=new Art();
-            if(map==1){
+            if(map==3){
+                // Fictional open-air arcade environment, target rings only, no real location.
+                a.Box(new Vector3(0,-12.15f,65),new Vector3(170,.3f,180),new Color(.31f,.45f,.29f));
+                a.Box(new Vector3(0,-6,0),new Vector3(14,12,12),Concrete);
+                a.Box(new Vector3(0,-.1f,0),new Vector3(14,.2f,12),Steel);
+                // A visible edge, with invisible containment to keep virtual traversal on the roof.
+                foreach(float x in new[]{-6.9f,6.9f})Solid(a,root,"Wall rooftop side",new Vector3(x,.42f,0),new Vector3(.2f,.84f,12),Dark);
+                Solid(a,root,"Wall rooftop rear",new Vector3(0,.42f,-5.9f),new Vector3(14,.84f,.2f),Dark);
+                a.Box(new Vector3(0,.09f,5.9f),new Vector3(14,.18f,.2f),Dark);
+                Collision(root,"Roof boundary",new Vector3(0,1.2f,6),new Vector3(14,2.4f,.08f));
+                for(int x=-6;x<=6;x+=2)for(int z=-5;z<=5;z+=2)a.Box(new Vector3(x,.006f,z),new Vector3(1.9f,.012f,.024f),Dark);
+                for(int i=0;i<2;i++)Solid(a,root,"Wall roof utility",new Vector3(i==0?-5.2f:5.2f,.55f,-3.7f),new Vector3(1.5f,1.1f,1.25f),Steel);
+                var rng=new System.Random(18018);
+                for(int side=-1;side<=1;side+=2)for(int i=0;i<14;i++){
+                    float x=side*(16+i%3*15),z=10+i*10,height=5+(float)rng.NextDouble()*14;
+                    a.Box(new Vector3(x,-12+height*.5f,z),new Vector3(7,height,8),i%2==0?Steel:Concrete);
+                    for(int floor=0;floor<(int)(height/2.5f);floor++)for(int col=0;col<3;col++)
+                        a.Box(new Vector3(x-2.2f+col*2.2f,-10.8f+floor*2.5f,z-4.01f),new Vector3(1.15f,.9f,.035f),new Color(.13f,.26f,.34f));
+                    a.Box(new Vector3(x,-12+height+.2f,z),new Vector3(7.3f,.4f,8.3f),Dark);
+                }
+                for(int i=0;i<12;i++){
+                    float x=(i%4-1.5f)*5.2f,z=20+(i/4)*19+(i%2)*3;
+                    float platform=-5.5f+(i%3)*2f;
+                    a.Box(new Vector3(x,(-12+platform)*.5f,z),new Vector3(2.7f,platform+12,2.7f),Dark);
+                    var target=Target(root,new Vector3(x,platform+.85f,z),paint,owned,40+i);
+                    target.localScale=Vector3.one*1.6f;
+                    // Keep targets front-facing and clearly artificial.
+                    target.localRotation=Quaternion.Euler(12f,0,0);targets.Add(target);
+                }
+                for(int i=0;i<18;i++){float z=10+i*8f; a.Box(new Vector3(-9,-11.98f,z),new Vector3(.13f,.04f,4f),Amber);a.Box(new Vector3(9,-11.98f,z),new Vector3(.13f,.04f,4f),Amber);}
+                // Far stylized horizon slabs.
+                for(int i=0;i<14;i++){float x=-75+i*11;float height=8+i%5*4;a.Box(new Vector3(x,-12+height*.5f,143),new Vector3(9,height,9),new Color(.28f,.41f,.48f));}
+            }else if(map==1){
                 Shell(a,root,10,24);
                 // Stylized indoor neon exhibit: individually modeled panels, lanes, frames and signage.
                 for(int side=-1;side<=1;side+=2){

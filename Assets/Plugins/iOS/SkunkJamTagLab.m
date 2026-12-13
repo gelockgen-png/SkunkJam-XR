@@ -37,7 +37,7 @@ static float value[8];
 @end
 static void schedule(void){
  @synchronized(lock){
-  if(!active||busy||CACurrentMediaTime()-lastScan<.045)return;
+  if(!active||busy||CACurrentMediaTime()-lastScan<.033)return;
   busy=YES;lastScan=CACurrentMediaTime();
  }
  dispatch_async(dispatch_get_main_queue(),^{
@@ -55,7 +55,7 @@ static void schedule(void){
     if(src&&sw&&sh){int w=(int)MIN(sw,960),h=(int)lround((double)sh*w/sw);uint8_t *gray=malloc((size_t)w*h);
      if(gray){for(int y=0;y<h;y++)for(int x=0;x<w;x++)gray[y*w+x]=src[(size_t)y*sh/h*stride+(size_t)x*sw/w];
       matrix_float3x3 k=frame.camera.intrinsics;
-      found=sj_apriltag_detect(gray,w,h,k.columns[0].x*w/sw,k.columns[1].y*h/sh,k.columns[2].x*w/sw,k.columns[2].y*h/sh,.048,p);free(gray);}
+      found=sj_apriltag_detect(gray,w,h,k.columns[0].x*w/sw,k.columns[1].y*h/sh,k.columns[2].x*w/sw,k.columns[2].y*h/sh,.0472,p);free(gray);}
     }
     CVPixelBufferUnlockBaseAddress(image,kCVPixelBufferLock_ReadOnly);
    }
