@@ -116,7 +116,8 @@ namespace CardboardXR.Stereo
         {
             var position = m_Device.devicePosition.ReadValue();
             var rotation = m_Device.deviceRotation.ReadValue();
-            if (m_HasSample && position == m_Latest.position && rotation == m_Latest.rotation)
+            if (m_HasSample && position == m_Latest.position && rotation == m_Latest.rotation
+                && m_CameraTimestampNs == m_Latest.timestampNs)
                 return;
 
             m_Latest = new Sample { position = position, rotation = rotation, timestampNs = m_CameraTimestampNs };
