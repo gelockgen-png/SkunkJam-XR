@@ -26,7 +26,8 @@ namespace CardboardXR.Demos {
    SJOpticalStop();
 #endif
   }
-  public void Reset(){requested=!calibrated;initialized=false;lastSerial=0;lastSeq=-1;biasCount=0;gyroBias=Vector3.zero;velocity=Vector3.zero;lastFix=-100;renderReady=false;imuPreviewReady=false;}
+  public void SetDiagnostic(bool value){enabled=value;Reset();State=value?"FIND TAG":"FIXED GAME VIEW";}
+  public void Reset(){requested=false;calibrated=false;initialized=false;lastSerial=0;lastSeq=-1;biasCount=0;gyroBias=Vector3.zero;velocity=Vector3.zero;lastFix=-100;renderReady=false;imuPreviewReady=false;}
   public int AxisNumber=>axisPreset+1;
   public string CycleAxes(){BeginGuide();return GuidePrompt;}
   public string Toggle(){enabled=!enabled;Reset();return enabled?"Optical + IMU":"Head-relative preview";}
@@ -78,7 +79,7 @@ namespace CardboardXR.Demos {
     }
    }
    float stale=now-lastFix;
-   State=Guiding?GuidePrompt:!calibrated?(mountingReady&&imu?"IMU ROTATION ONLY / FIND TAG":"FIND TAG / CALIBRATE"):stale<.18f?(imu&&mountingReady?"6DOF FUSED":"6DOF OPTICAL"):stale<.35f&&mountingReady?"IMU COAST":stale<.75f?"POSE HELD":"TAG LOST";
+   State=Guiding?GuidePrompt:!initialized?"FIND TAG":stale<.18f?"MARKER LIVE":"MARKER HELD / WAITING";
   }
   public bool TryMarkerPose(HeadPoseFusion head,out Pose pose){pose=default;if(!enabled||!initialized||!head.IsArTracking||Time.unscaledTime-lastFix>.18f)return false;Pose w=head.SessionToWorld;pose=new Pose(w.position+w.rotation*position,w.rotation*rotation);return true;}
   public bool TryPose(HeadPoseFusion head,out Pose pose){

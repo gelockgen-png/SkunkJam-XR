@@ -1,0 +1,24 @@
+name: V016 BLE recovery native preflight
+on:
+  push:
+    branches: [skunkjam-v016-recovery]
+    paths:
+      - 'Assets/Plugins/iOS/SkunkJamInputLab.m'
+      - '.github/workflows/validate-v016-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native BLE and optical bridges
+        run: |
+          set -euo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          for name in SkunkJamInputLab SkunkJamTagLab; do
+            xcrun --sdk iphoneos clang -fobjc-arc -fmodules -target arm64-apple-ios16.0 -isysroot "$SDK" -c "Assets/Plugins/iOS/$name.m" -o "$RUNNER_TEMP/$name.o"
+          done
+          xcrun nm "$RUNNER_TEMP/SkunkJamInputLab.o" | grep SJGameStatus

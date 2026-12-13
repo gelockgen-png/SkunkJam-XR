@@ -17,7 +17,7 @@ namespace CardboardXR.Demos {
         RectTransform hud,menu,quick; TMP_Text readout,selection; Action exitArena,apps; readonly SJControllerFusion tracking=new(); SJStickCalibration stickCal; readonly RaycastHit[] castHits=new RaycastHit[48]; readonly Collider[] overlapHits=new Collider[48]; bool quickOpen,stickLatched,clickHeld,clickLong,requestPulse,spawnReady; ScreenFade wallFade; M3Button[] menuButtons; float clickStart; int selected; string calMessage=""; float messageUntil; float heightOffset,reachOffset; Action[] actions; string[] labels; readonly int[] packet=new int[12];
         readonly List<Material> materials=new(); readonly List<Mesh> meshes=new(); readonly List<Transform> targets=new();
         Avatar avatar; AudioSource audioSource; AudioClip click; Material sharedTint,mapPaint; SJGameShots shots; readonly List<Transform> originalScenery=new(); readonly List<Mesh> mapMeshes=new(); readonly List<Mesh> modelMeshes=new(); readonly List<(Transform target,float due)> respawns=new(); Transform mapGroup; int mapIndex,menuPage; bool sandbox,auto,triggerArmed; int hopSetting=2;
-        Vector3 baseFeet,initialHead; Transform opticalMarker; bool markerMode=true; float visualBodyY; bool visualBodyReady; Quaternion bodyYaw=Quaternion.identity;
+        Vector3 baseFeet,initialHead; Transform opticalMarker; bool markerMode=false; bool inputFresh,requireNeutral=true,markerHeld; Pose lastMarker; int linkState; float visualBodyY; bool visualBodyReady; Quaternion bodyYaw=Quaternion.identity;
         bool running,primed,flip,compact=true; int presses,clicks,lastSeq,ammo=24,score;
         float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend;  Vector3 magHome,slideHome; float nextHud;
         public bool Paused {get;set;}
@@ -25,6 +25,7 @@ namespace CardboardXR.Demos {
         [DllImport("__Internal")] static extern void SJGameStart();
         [DllImport("__Internal")] static extern void SJGameStop();
         [DllImport("__Internal")] static extern int SJGameRead([Out]int[] values);
+        [DllImport("__Internal")] static extern int SJGameStatus();
 #endif
         public void Begin(CoreServices services,Transform original,Action openMenu,Action exit,Action back) {
             if(original==null){Debug.LogError("Original arena missing.");return;}
@@ -43,7 +44,7 @@ namespace CardboardXR.Demos {
             menu=M3.Canvas("Arena settings HUD",core.Head,new Vector2(106,64),.85f,new Color(.055f,.07f,.09f,.82f),14);
             menu.localPosition=new Vector3(.27f,.17f,.86f);menu.gameObject.AddComponent<GazeCanvas>();
             M3.Button("Menu",menu,"MENU",M3Button.Variant.Tonal,Vector2.zero,()=>{if(quickOpen)CloseMenu();else OpenMenu();},width:98);
-            BuildQuickMenu();tracking.Start();
+            BuildQuickMenu();tracking.Start();tracking.SetDiagnostic(false);
             var sourceFade=core.Head.GetComponentInChildren<ScreenFade>(true);
             if(sourceFade!=null){var copy=Instantiate(sourceFade.gameObject,sourceFade.transform.parent,false);copy.name="Virtual wall view fade";wallFade=copy.GetComponent<ScreenFade>();wallFade.Alpha=0;}
             audioSource=gameObject.AddComponent<AudioSource>();audioSource.playOnAwake=false;audioSource.spatialBlend=0;audioSource.volume=.25f;
@@ -118,8 +119,9 @@ namespace CardboardXR.Demos {
         void ToggleTracer(){if(shots!=null){shots.Tracer=!shots.Tracer;PlayerPrefs.SetInt("SJ.Game.Tracers",shots.Tracer?1:0);PlayerPrefs.Save();}RefreshMenu();}
         public void ChangeModel(){if(!running)return;compact=!compact;BuildModel();}
         public void FlipY(){flip=!flip;}
-        public void ResetGrip(){tracking.Reset();ShowMessage("Reacquiring marker; no head-relative snap");}
-        public string ToggleIMU()=>tracking.Toggle();
+        public void ResetGrip(){tracking.Reset();markerHeld=false;ShowMessage(markerMode?"Reacquiring optical reference":"Fixed view unchanged");}
+        public string ToggleIMU(){SetMarkerMode(!markerMode);return markerMode?"Optical marker diagnostic":"Fixed game view";}
+        void SetMarkerMode(bool marker){markerMode=marker;markerHeld=false;tracking.SetDiagnostic(marker);triggerArmed=false;requestPulse=false;requireNeutral=true;ShowMessage(marker?"Marker diagnostic • gameplay disabled":"Fixed game view");}
         public void ResetScore(){score=0;ammo=24;reloadUntil=0;respawns.Clear();if(shots!=null)shots.Clear();foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
         bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
         bool Blocked(Vector3 delta) {
@@ -150,22 +152,24 @@ namespace CardboardXR.Demos {
             if(!spawnReady&&core.Fusion.IsArTracking){initialHead=core.Head.position;environment.position=initialHead+new Vector3(0,-1.35f,1.5f);baseFeet=new Vector3(initialHead.x,environment.position.y,initialHead.z);Physics.SyncTransforms();spawnReady=true;}
             bool live=false;float walked=FollowPhysicalBody();
 #if UNITY_IOS && !UNITY_EDITOR
-            live=SJGameRead(packet)==1;
+            live=SJGameRead(packet)==1;linkState=SJGameStatus();
 #endif
-            tracking.Tick(core.Fusion,packet,live,Neutral());
+            inputFresh=live;
+            if(markerMode)tracking.Tick(core.Fusion,packet,live,Neutral());
             if(live)stickCal.Observe(packet[1],packet[2]);
-            if(!live){primed=false;clickHeld=false;clickLong=false;stickLatched=true;triggerArmed=false;requestPulse=false;}
+            if(!live){requireNeutral=true;primed=false;clickHeld=false;clickLong=false;stickLatched=true;triggerArmed=false;requestPulse=false;}
             if(live){
                 bool aEdge=primed&&packet[10]!=presses,held=(packet[3]&2)!=0,trigger=(packet[3]&1)!=0;
-                if(!trigger)triggerArmed=true;
+                if(!trigger&&!held&&stickCal.Value(flip).magnitude<.12f){requireNeutral=false;triggerArmed=true;}
                 if(!primed){presses=packet[10];clicks=packet[11];primed=true;clickHeld=held;clickLong=held;clickStart=Time.unscaledTime;stickLatched=true;}
                 if(held&&!clickHeld){clickStart=Time.unscaledTime;clickLong=false;}
-                if(held&&!clickLong&&Time.unscaledTime-clickStart>=.45f){clickLong=true;if(stickCal.Active||tracking.Guiding){stickCal.Cancel();tracking.CancelGuide();ShowMessage("Calibration cancelled");}else if(quickOpen)CloseMenu();else OpenMenu();}
-                if(!held&&clickHeld&&!clickLong&&!stickCal.Active&&!tracking.Guiding){if(quickOpen)CloseMenu();else if(!Paused)Reload();}
+                if(!requireNeutral&&held&&!clickLong&&Time.unscaledTime-clickStart>=.45f){clickLong=true;if(stickCal.Active||tracking.Guiding){stickCal.Cancel();tracking.CancelGuide();ShowMessage("Calibration cancelled");}else if(quickOpen)CloseMenu();else OpenMenu();}
+                if(!requireNeutral&&!held&&clickHeld&&!clickLong&&!stickCal.Active&&!tracking.Guiding){if(quickOpen)CloseMenu();else if(!Paused)Reload();}
                 clickHeld=held;
                 Vector2 stick=stickCal.Value(flip);
                 float length=stick.magnitude;
-                if(stickCal.Active||tracking.Guiding){if(aEdge){ShowMessage(stickCal.Active?stickCal.Capture():tracking.ConfirmGuide());messageUntil=Time.unscaledTime+1.5f;}}
+                if(requireNeutral&&!stickCal.Active&&!tracking.Guiding){presses=packet[10];clicks=packet[11];requestPulse=false;}
+                else if(stickCal.Active||tracking.Guiding){if(aEdge){ShowMessage(stickCal.Active?stickCal.Capture():tracking.ConfirmGuide());messageUntil=Time.unscaledTime+1.5f;}}
                 else if(quickOpen){
                     if(length<.23f)stickLatched=false;
                     if(!stickLatched&&Mathf.Max(Mathf.Abs(stick.x),Mathf.Abs(stick.y))>.58f){int step=Mathf.Abs(stick.y)>=Mathf.Abs(stick.x)?(stick.y>0?-2:2):(stick.x>0?1:-1);selected=(selected+step+actions.Length)%actions.Length;stickLatched=true;RefreshMenu();}
@@ -183,12 +187,12 @@ namespace CardboardXR.Demos {
             if(mag!=null)mag.localPosition=magHome+Vector3.down*(reloadUntil>0?.16f*Mathf.Sin(Mathf.Clamp01((reloadUntil-t)/.6f)*Mathf.PI):0);
             if(slide!=null){float phase=Mathf.Clamp01((t-shotTime)/.095f);slide.localPosition=slideHome+Vector3.back*(.035f*Mathf.Sin(phase*Mathf.PI));}
 
-            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?"● CONNECTED":"○ CONTROLLER")+"  /  "+(compact?"ARP":"AR")+"\n"+(sandbox?"∞ AMMO":reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000")+"\n"+SJGameMaps.Names[mapIndex]+"  /  "+(auto?"AUTO":"SEMI")+"  /  HOP "+hopSetting+"\n"+(Time.unscaledTime<messageUntil?calMessage:stickCal.Active?stickCal.Prompt:tracking.Guiding?tracking.GuidePrompt:tracking.State);}
+            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?(requireNeutral?"RELEASE CONTROLS":"● CONNECTED"):linkState==3?"INPUT PAUSED":linkState==4?"RECONNECTING":linkState==1?"CONNECTING":"BLUETOOTH WAIT")+"  /  "+(compact?"ARP":"AR")+"\n"+(sandbox?"∞ AMMO":reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000")+"\n"+SJGameMaps.Names[mapIndex]+"  /  "+(auto?"AUTO":"SEMI")+"  /  HOP "+hopSetting+"\n"+(Time.unscaledTime<messageUntil?calMessage:stickCal.Active?stickCal.Prompt:tracking.Guiding?tracking.GuidePrompt:markerMode?(markerHeld?tracking.State+" / HOLD READY":tracking.State):"FIXED GAME VIEW");}
         }
         void Reload(){if(!sandbox&&reloadUntil<=0)reloadUntil=Time.unscaledTime+.6f;}
         void Pulse(){
             float now=Time.unscaledTime;
-            if(markerMode||Paused||quickOpen||viewItem==null||!viewItem.gameObject.activeSelf||effect==null||shots==null||now<nextPulse||reloadUntil>0||(!sandbox&&ammo<=0))return;
+            if(!inputFresh||requireNeutral||markerMode||Paused||quickOpen||viewItem==null||!viewItem.gameObject.activeSelf||effect==null||shots==null||now<nextPulse||reloadUntil>0||(!sandbox&&ammo<=0))return;
             nextPulse=now+(auto?.115f:.15f);shotTime=now;if(!sandbox)ammo--;audioSource.PlayOneShot(click);
             // Purely cosmetic game animation and finite-time virtual particles; no hardware output.
             shots.Emit(effect.position,viewItem.forward);
@@ -201,10 +205,14 @@ namespace CardboardXR.Demos {
             if(!visualBodyReady){visualBodyY=desiredY;visualBodyReady=true;}else visualBodyY=Mathf.Lerp(visualBodyY,desiredY,1-Mathf.Exp(-Time.unscaledDeltaTime*12));
             player.SetPositionAndRotation(new Vector3(baseFeet.x,visualBodyY,baseFeet.z),bodyYaw);
             Pose pose=Neutral();
-            bool tracked=tracking.TryPose(core.Fusion,out var fused);if(tracked)pose=fused;else if(!tracking.Calibrated&&tracking.TryRotationPreview(core.Fusion,out var preview))pose.rotation=preview;
-            bool measured=tracking.TryMarkerPose(core.Fusion,out var markerPose);
-            if(opticalMarker!=null){opticalMarker.gameObject.SetActive(markerMode&&measured);if(markerMode&&measured)opticalMarker.SetPositionAndRotation(markerPose.position,markerPose.rotation);}
-            bool visible=!markerMode&&(tracked||!tracking.Enabled);
+            Pose markerPose=default;bool measured=markerMode&&tracking.TryMarkerPose(core.Fusion,out markerPose);
+            if(measured){lastMarker=markerPose;markerHeld=true;}
+            if(opticalMarker!=null){
+                opticalMarker.gameObject.SetActive(markerMode&&markerHeld);
+                if(markerMode&&markerHeld){opticalMarker.SetPositionAndRotation(lastMarker.position,lastMarker.rotation);opticalMarker.GetComponent<Renderer>().sharedMaterial.SetColor("_BaseColor",measured?new Color(.18f,.85f,.95f):new Color(.95f,.65f,.16f));}
+            }
+            // The fixed game view is independent of optical tracking, including during connection loss.
+            bool visible=!markerMode;
             if(viewItem.gameObject.activeSelf!=visible)viewItem.gameObject.SetActive(visible);
             if(visible)viewItem.SetPositionAndRotation(pose.position,pose.rotation);
             if(avatar!=null){avatar.SetView(core.Head.position,visible);if(grip!=null&&support!=null&&visible)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);}
@@ -238,10 +246,10 @@ namespace CardboardXR.Demos {
         void SetMenu(int page){menuPage=page;selected=0;stickLatched=true;
             if(page==0){
                 labels=new[]{"Resume","Play / marker","Next map","Sandbox","Fire mode","Tracers","Hop +","Hop -","Change model","Reset score","Calibration","Reload","Passthrough","Back to apps"};
-                actions=new Action[]{CloseMenu,()=>{markerMode=!markerMode;triggerArmed=false;ShowMessage(markerMode?"Measured marker test":"Virtual game preview • alignment unverified");CloseMenu();},ChangeMap,ToggleSandbox,()=>{auto=!auto;RefreshMenu();},ToggleTracer,()=>ChangeHop(1),()=>ChangeHop(-1),()=>{ChangeModel();RefreshMenu();},()=>{ResetScore();CloseMenu();},()=>SetMenu(1),()=>{Reload();CloseMenu();},()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
+                actions=new Action[]{CloseMenu,()=>{SetMarkerMode(!markerMode);CloseMenu();},ChangeMap,ToggleSandbox,()=>{auto=!auto;RefreshMenu();},ToggleTracer,()=>ChangeHop(1),()=>ChangeHop(-1),()=>{ChangeModel();RefreshMenu();},()=>{ResetScore();CloseMenu();},()=>SetMenu(1),()=>{Reload();CloseMenu();},()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
             }else{
                 labels=new[]{"Back to game","Reacquire tag","IMU calibrate","Stick calibrate","Tracking mode","Head zero","View higher","View lower","View farther","View closer","Reset score","Resume","Passthrough","Back to apps"};
-                actions=new Action[]{()=>SetMenu(0),()=>{ResetGrip();CloseMenu();},()=>{tracking.BeginGuide();CloseMenu();},()=>{stickCal.Begin();flip=false;CloseMenu();},()=>{ToggleIMU();RefreshMenu();},()=>{core.Fusion.Recenter();ResetGrip();CloseMenu();},()=>AdjustView(.025f,0),()=>AdjustView(-.025f,0),()=>AdjustView(0,.025f),()=>AdjustView(0,-.025f),()=>{ResetScore();CloseMenu();},CloseMenu,()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
+                actions=new Action[]{()=>SetMenu(0),()=>{ResetGrip();CloseMenu();},()=>{SetMarkerMode(true);tracking.BeginGuide();CloseMenu();},()=>{stickCal.Begin();flip=false;CloseMenu();},()=>{ToggleIMU();RefreshMenu();},()=>{core.Fusion.Recenter();ResetGrip();CloseMenu();},()=>AdjustView(.025f,0),()=>AdjustView(-.025f,0),()=>AdjustView(0,.025f),()=>AdjustView(0,-.025f),()=>{ResetScore();CloseMenu();},CloseMenu,()=>{CloseMenu();exitArena?.Invoke();},()=>{CloseMenu();apps?.Invoke();}};
             }
             RefreshMenu();
         }
@@ -250,7 +258,7 @@ namespace CardboardXR.Demos {
         void RefreshMenu(){
             if(selection==null)return;
             selection.text=menuPage==0?SJGameMaps.Names[mapIndex]+" / "+(sandbox?"SANDBOX":"GAME"):"CALIBRATION / "+(stickCal.Ready?"STICK CALIBRATED":"STICK DEFAULT");
-            if(menuPage==0){labels[1]=markerMode?"Enter play":"Marker test";labels[3]="Sandbox "+(sandbox?"ON":"OFF");labels[4]=auto?"Full auto":"Semi auto";labels[5]="Tracer "+(shots==null||shots.Tracer?"ON":"OFF");labels[6]="Hop +  ["+hopSetting+"]";labels[7]="Hop -  ["+hopSetting+"]";}
+            if(menuPage==0){labels[1]=markerMode?"Fixed game":"Marker test";labels[3]="Sandbox "+(sandbox?"ON":"OFF");labels[4]=auto?"Full auto":"Semi auto";labels[5]="Tracer "+(shots==null||shots.Tracer?"ON":"OFF");labels[6]="Hop +  ["+hopSetting+"]";labels[7]="Hop -  ["+hopSetting+"]";}
             for(int i=0;i<menuButtons.Length;i++){menuButtons[i].Text=labels[i];menuButtons[i].Selected=i==selected;}
         }
         sealed class Avatar {

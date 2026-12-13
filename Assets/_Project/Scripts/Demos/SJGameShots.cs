@@ -48,7 +48,7 @@ namespace CardboardXR.Demos {
         public void Clear(){foreach(var d in dots)if(d!=null)Kill(d);foreach(var p in puffs)if(p!=null)p.mesh.gameObject.SetActive(false);}
         void Update(){
             float dt=Mathf.Min(Time.unscaledDeltaTime,.05f);if(dt<=0||dots[0]==null)return;
-            int steps=Mathf.Max(1,Mathf.CeilToInt(dt/.0125f));float step=dt/steps;
+            float gameDt=dt*1.7f;int steps=Mathf.Max(1,Mathf.CeilToInt(gameDt/.0125f));float step=gameDt/steps;
             foreach(var d in dots){
                 if(!d.live)continue;
                 for(int i=0;i<steps&&d.live;i++){
