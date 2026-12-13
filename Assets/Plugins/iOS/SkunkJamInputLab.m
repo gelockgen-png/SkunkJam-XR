@@ -12,12 +12,12 @@ static dispatch_queue_t Queue(void){static dispatch_queue_t q;static dispatch_on
 @property(nonatomic,strong) CBPeripheral *peer;
 @property(nonatomic,strong) dispatch_source_t watchdog;
 @property(nonatomic,assign) BOOL running;
--(void)start;-(void)stop;-(void)scan;-(int)copy:(int32_t*)out;-(int)status;
+-(void)start;-(void)stop;-(void)scan;-(void)checkLink;-(int)copy:(int32_t*)out;-(int)status;
 @end
 @implementation SJGameInput {
- int32_t _values[12];double _last,_connectAt,_cancelAt;BOOL _primed,_a,_b,_cancelPending;int _status;
+ int32_t _values[13];uint32_t _epoch;double _last,_connectAt,_cancelAt;BOOL _primed,_a,_b,_cancelPending;int _status;
 }
--(void)clear:(int)state {@synchronized(self){_last=0;_primed=NO;_status=state;memset(_values,0,sizeof _values);}}
+-(void)clear:(int)state {@synchronized(self){_last=0;_primed=NO;_status=state;memset(_values,0,sizeof _values);_values[12]=(int32_t)++_epoch;}}
 -(void)start {
  if(self.running)return;self.running=YES;[self clear:1];self.central=[[CBCentralManager alloc]initWithDelegate:self queue:Queue()];
  self.watchdog=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,Queue());
@@ -36,7 +36,7 @@ static dispatch_queue_t Queue(void){static dispatch_queue_t q;static dispatch_on
  if(!self.running||self.central.state!=CBManagerStatePoweredOn)return;
  double now=CACurrentMediaTime();
  if(!self.peer){[self scan];return;}
- if(_cancelPending){if(now-_cancelAt>2){self.peer.delegate=nil;self.peer=nil;_cancelPending=NO;[self clear:4];[self scan];}return;}
+ if(_cancelPending){if(now-_cancelAt>2){self.peer.delegate=nil;self.central.delegate=nil;self.peer=nil;self.central=nil;_cancelPending=NO;[self clear:4];self.central=[[CBCentralManager alloc]initWithDelegate:self queue:Queue()];}return;}
  double last;@synchronized(self){last=_last;}
  if((last>0&&now-last>2.5)||(!last&&now-_connectAt>5.0)){
   _cancelPending=YES;_cancelAt=now;[self clear:4];[self.central cancelPeripheralConnection:self.peer];
@@ -74,7 +74,7 @@ static dispatch_queue_t Queue(void){static dispatch_queue_t q;static dispatch_on
  const uint8_t *d=c.value.bytes;if(d[7]!=1)return;
  @synchronized(self){
   double now=CACurrentMediaTime();BOOL a=(d[6]&1)!=0,b=(d[6]&2)!=0;
-  if(!_primed||now-_last>.18){_primed=YES;}else{if(a&&!_a)_values[10]++;if(b&&!_b)_values[11]++;}
+  if(!_primed||now-_last>.18){_primed=YES;_values[12]=(int32_t)++_epoch;}else{if(a&&!_a)_values[10]++;if(b&&!_b)_values[11]++;}
   _a=a;_b=b;_last=now;_status=2;_values[0]=(uint16_t)read16(d);_values[1]=read16(d+2);_values[2]=read16(d+4);_values[3]=d[6];for(int i=0;i<6;i++)_values[4+i]=read16(d+8+i*2);
  }
 }
