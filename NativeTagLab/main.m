@@ -1,266 +1,272 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
-#import <CoreMedia/CoreMedia.h>
-#import <CoreVideo/CoreVideo.h>
-#import <simd/simd.h>
+#import <ARKit/ARKit.h>
+#import <CoreImage/CoreImage.h>
 #import <QuartzCore/QuartzCore.h>
-#include <string.h>
-#include <math.h>
-#include <stdint.h>
+#import <simd/simd.h>
 
-extern int sj_apriltag_detect(const uint8_t *,int,int,double,double,double,double,double,double *);
-static const double TagSize = 0.048;
-
-@interface TagFrame : NSObject
-@property(nonatomic,strong) UIImage *image;
-@property(nonatomic,assign) BOOL found;
-@property(nonatomic,assign) BOOL calibrated;
-@property(nonatomic,assign) BOOL valid;
-@property(nonatomic,assign) double fx,fy,cx,cy,computeMs,x,y,z,pitch,yaw,roll,delta;
-@property(nonatomic,assign) NSInteger width,height;
-@property(nonatomic,assign) NSTimeInterval captured;
-@property(nonatomic,strong) NSArray<NSValue *> *points;
-@end
-@implementation TagFrame
-@end
-
-@interface TagCanvas : UIView
-@property(nonatomic,strong) TagFrame *tagFrame;
-@end
-@implementation TagCanvas
-- (void)drawRect:(CGRect)rect {
-    [UIColor.blackColor setFill]; UIRectFill(self.bounds);
-    TagFrame *f=self.tagFrame;
-    if(!f.image) return;
-    CGFloat scale=MIN(self.bounds.size.width/f.width,self.bounds.size.height/f.height);
-    CGRect r=CGRectMake((self.bounds.size.width-f.width*scale)/2,
-                        (self.bounds.size.height-f.height*scale)/2,f.width*scale,f.height*scale);
-    [f.image drawInRect:r];
-    if(!f.found || f.points.count!=8) return;
-    CGContextRef c=UIGraphicsGetCurrentContext();
-    CGContextSaveGState(c);
-    CGContextClipToRect(c,r);
-    CGContextSetLineWidth(c,2);
-    for(int i=0;i<8;i++) for(int bit=1;bit<=4;bit*=2) if(!(i&bit)){
-        CGPoint a=f.points[i].CGPointValue,b=f.points[i|bit].CGPointValue;
-        CGContextSetStrokeColorWithColor(c,(bit==4?[UIColor colorWithRed:0.15 green:0.8 blue:1 alpha:1]:
-            [UIColor colorWithRed:0.25 green:1 blue:0.55 alpha:1]).CGColor);
-        CGContextMoveToPoint(c,r.origin.x+a.x*scale,r.origin.y+a.y*scale);
-        CGContextAddLineToPoint(c,r.origin.x+b.x*scale,r.origin.y+b.y*scale);
-        CGContextStrokePath(c);
+typedef NS_ENUM(NSInteger, LabPhase) { Idle, Baseline, Concurrent, Recovery, NativeUltra, Finished };
+static double Now(void){return CACurrentMediaTime();}
+static NSString *TrackingName(ARCamera *c){
+    if(!c)return @"NO FRAME";
+    switch(c.trackingState){
+        case ARTrackingStateNormal:return @"NORMAL";
+        case ARTrackingStateNotAvailable:return @"UNAVAILABLE";
+        case ARTrackingStateLimited:
+            switch(c.trackingStateReason){
+                case ARTrackingStateReasonInitializing:return @"LIMITED: initializing";
+                case ARTrackingStateReasonExcessiveMotion:return @"LIMITED: motion";
+                case ARTrackingStateReasonInsufficientFeatures:return @"LIMITED: room features";
+                case ARTrackingStateReasonRelocalizing:return @"LIMITED: relocalizing";
+                default:return @"LIMITED";
+            }
     }
-    CGContextRestoreGState(c);
+    return @"UNKNOWN";
 }
+@interface CameraLab : UIViewController <ARSessionDelegate,AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
-
-@interface TagController : UIViewController <AVCaptureVideoDataOutputSampleBufferDelegate>
-@end
-@implementation TagController {
-    AVCaptureSession *_session;
-    AVCaptureVideoDataOutput *_output;
-    AVCaptureDevice *_device;
-    dispatch_queue_t _queue;
-    dispatch_semaphore_t _uiSlot;
-    TagCanvas *_canvas;
-    UILabel *_status,*_readout,*_info;
+@implementation CameraLab {
+    ARSession *_ar;
+    ARVideoFormat *_wideFormat,*_ultraFormat;
+    AVCaptureSession *_aux;
+    AVCaptureVideoDataOutput *_auxOutput;
+    dispatch_queue_t _cameraQueue;
+    CIContext *_ci;
+    UIImageView *_arImage,*_auxImage;
+    UILabel *_headline,*_stage,*_arInfo,*_auxInfo,*_summary,*_details;
+    UIButton *_start,*_copy;
     NSTimer *_timer;
-    NSTimeInterval _lastScan,_rateStart,_lastShown;
-    int _scanCount,_hitCount;
-    double _scanHz,_hitHz,_px,_py,_pz;
-    BOOL _previous;
-    BOOL _cameraReady;
+    NSMutableArray<NSString *> *_events,*_results,*_formats;
+    LabPhase _phase;
+    BOOL _running,_arInterrupted,_auxInterrupted,_auxFailed,_baselinePass,_dualPass,_recoveryPass,_nativePass,_dualEvaluated,_nativeEvaluated,_aborted;
+    double _phaseAt,_arLast,_auxLast,_arTimestamp,_auxTimestamp,_arPreviewAt,_auxPreviewAt,_sampleAt;
+    NSUInteger _arCount,_auxCount,_prevAR,_prevAux,_samples,_good,_streak,_best,_arFrames,_auxFrames,_arInterruptions,_auxInterruptions;
+    double _arHz,_auxHz,_sampleSeconds,_minAR,_minAux,_arFov,_auxFov;
+    simd_float3 _firstPosition;
+    BOOL _hasPosition;
+    float _movement;
+    NSString *_tracking,*_auxDescription,*_report;
+    NSUInteger _generation;
 }
 - (UILabel *)label:(CGFloat)size color:(UIColor *)color {
-    UILabel *l=[UILabel new]; l.numberOfLines=0; l.textColor=color;
-    l.font=[UIFont monospacedSystemFontOfSize:size weight:UIFontWeightMedium];
-    return l;
+    UILabel *l=[UILabel new];l.numberOfLines=0;l.textColor=color;
+    l.font=[UIFont monospacedSystemFontOfSize:size weight:UIFontWeightMedium];return l;
+}
+- (UIButton *)button:(NSString *)title action:(SEL)sel {
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];b.tintColor=UIColor.whiteColor;b.backgroundColor=[UIColor colorWithRed:.13 green:.21 blue:.28 alpha:1];b.layer.cornerRadius=10;[b.heightAnchor constraintEqualToConstant:42].active=YES;[b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];return b;
+}
+- (UIStackView *)stack:(NSArray<UIView *> *)items vertical:(BOOL)v spacing:(CGFloat)s {
+    UIStackView *a=[[UIStackView alloc]initWithArrangedSubviews:items];a.axis=v?UILayoutConstraintAxisVertical:UILayoutConstraintAxisHorizontal;a.spacing=s;return a;
+}
+- (UIImageView *)preview {
+    UIImageView *i=[UIImageView new];i.contentMode=UIViewContentModeScaleAspectFit;i.backgroundColor=UIColor.blackColor;i.layer.cornerRadius=10;i.clipsToBounds=YES;[i.heightAnchor constraintGreaterThanOrEqualToConstant:95].active=YES;return i;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor=[UIColor colorWithRed:.045 green:.065 blue:.09 alpha:1];
+    _events=[NSMutableArray array];_results=[NSMutableArray array];_formats=[NSMutableArray array];
+    _cameraQueue=dispatch_queue_create("com.skunkjam.cameralab.capture",DISPATCH_QUEUE_SERIAL);
+    _ci=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];
+    _ar=[ARSession new];_ar.delegate=self;_ar.delegateQueue=dispatch_get_main_queue();
+    _phase=Idle;_tracking=@"NO FRAME";_auxDescription=@"Not started";
     UIColor *dim=[UIColor colorWithWhite:.72 alpha:1];
-    UILabel *header=[self label:17 color:UIColor.whiteColor];
-    header.text=@"SKUNKJAM XR  /  OPTICAL LAB";
-    _canvas=[TagCanvas new]; _canvas.backgroundColor=UIColor.blackColor;
-    _canvas.layer.cornerRadius=12; _canvas.clipsToBounds=YES;
-    _status=[self label:15 color:UIColor.systemOrangeColor]; _status.text=@"Waiting for camera";
-    _readout=[self label:13 color:UIColor.whiteColor]; _readout.text=@"Pose unavailable";
-    _info=[self label:11 color:dim]; _info.text=@"36h11 / ID 0\n48 mm black-border width\nTest the detached tag first.";
-    UIStackView *panel=[[UIStackView alloc] initWithArrangedSubviews:@[_status,_readout,_info]];
-    panel.axis=UILayoutConstraintAxisVertical;panel.spacing=12;panel.alignment=UIStackViewAlignmentFill;
-    UIStackView *body=[[UIStackView alloc] initWithArrangedSubviews:@[_canvas,panel]];
-    body.axis=UILayoutConstraintAxisHorizontal;body.spacing=12;body.alignment=UIStackViewAlignmentFill;
-    UIStackView *layout=[[UIStackView alloc] initWithArrangedSubviews:@[header,body]];
-    layout.axis=UILayoutConstraintAxisVertical;layout.spacing=10;
-    layout.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:layout];
+    _headline=[self label:19 color:UIColor.whiteColor];_headline.text=@"SKUNKJAM / CAMERA LAB 2.0";
+    _stage=[self label:13 color:UIColor.systemOrangeColor];_stage.text=@"READY • tap RUN TEST";
+    _arImage=[self preview];_auxImage=[self preview];
+    _arInfo=[self label:11 color:UIColor.whiteColor];_arInfo.text=@"ARKit world tracking";
+    _auxInfo=[self label:11 color:UIColor.whiteColor];_auxInfo.text=@"Independent ultrawide";
+    UIStackView *left=[self stack:@[_arImage,_arInfo] vertical:YES spacing:5];
+    UIStackView *right=[self stack:@[_auxImage,_auxInfo] vertical:YES spacing:5];
+    UIStackView *feeds=[self stack:@[left,right] vertical:NO spacing:10];feeds.distribution=UIStackViewDistributionFillEqually;
+    _summary=[self label:14 color:dim];_summary.text=@"No result yet. Two previews alone do not count as a pass.";
+    _details=[self label:11 color:dim];_details.text=@"Hold the phone by hand in a well-lit room. Slowly move it side to side during each test. No controller required.";
+    _start=[self button:@"RUN TEST" action:@selector(runPressed)];_copy=[self button:@"COPY REPORT" action:@selector(copyPressed)];
+    UIStackView *buttons=[self stack:@[_start,_copy] vertical:NO spacing:10];buttons.distribution=UIStackViewDistributionFillEqually;
+    UIStackView *layout=[self stack:@[_headline,_stage,feeds,_summary,_details,buttons] vertical:YES spacing:7];
+    UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:scroll];layout.translatesAutoresizingMaskIntoConstraints=NO;[scroll addSubview:layout];
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [layout.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],
-        [layout.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
-        [layout.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
-        [layout.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
-        [panel.widthAnchor constraintEqualToConstant:235],
-        [header.heightAnchor constraintEqualToConstant:26]
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:12],[scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-12],
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor constant:5],[scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-5],
+        [layout.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],[layout.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [layout.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],[layout.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [layout.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
-    _queue=dispatch_queue_create("xr.optical.camera",DISPATCH_QUEUE_SERIAL);
-    _uiSlot=dispatch_semaphore_create(1);
-    _timer=[NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *t){
-        if(self->_cameraReady && CACurrentMediaTime()-self->_lastShown>.65){
-            self->_status.text=@"NO RECENT FRAME";
-            self->_status.textColor=UIColor.systemOrangeColor;
-            self->_readout.text=@"Pose unavailable";
-            self->_canvas.tagFrame=nil;[self->_canvas setNeedsDisplay];
-        }
-    }];
+    [_arImage.heightAnchor constraintEqualToConstant:120].active=YES;[_auxImage.heightAnchor constraintEqualToConstant:120].active=YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(willResign:) name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(auxEvent:) name:AVCaptureSessionWasInterruptedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(auxEvent:) name:AVCaptureSessionInterruptionEndedNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(auxEvent:) name:AVCaptureSessionRuntimeErrorNotification object:nil];
+    _timer=[NSTimer scheduledTimerWithTimeInterval:.25 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+}
+- (void)event:(NSString *)s {if(_events.count<100)[_events addObject:[NSString stringWithFormat:@"%.2fs %@: %@",Now()-_phaseAt,[self phaseName],s]];}
+- (NSString *)phaseName {
+    switch(_phase){case Baseline:return @"ARKit baseline";case Concurrent:return @"ARKit + 0.5x";case Recovery:return @"ARKit recovery";case NativeUltra:return @"Native ARKit 0.5x";case Finished:return @"Complete";default:return @"Idle";}
+}
+- (void)runPressed {
+    if(_running){[self abortTest:@"Stopped by user"];return;}
     AVAuthorizationStatus auth=[AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
-    if(auth==AVAuthorizationStatusAuthorized) [self startCamera];
-    else if(auth==AVAuthorizationStatusNotDetermined){
-        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted){
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if(granted)[self startCamera];
-                else self->_status.text=@"Camera permission denied";
-            });
-        }];
-    } else _status.text=@"Enable camera in iOS Settings";
+    if(auth==AVAuthorizationStatusNotDetermined){[AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted){dispatch_async(dispatch_get_main_queue(),^{if(granted)[self begin];else [self permissionDenied];});}];return;}
+    if(auth!=AVAuthorizationStatusAuthorized){[self permissionDenied];return;}[self begin];
 }
-- (void)failure:(NSString *)s {
-    dispatch_async(dispatch_get_main_queue(),^{self->_status.text=s;self->_status.textColor=UIColor.systemOrangeColor;});
+- (void)permissionDenied {_stage.text=@"CAMERA ACCESS DENIED";_stage.textColor=UIColor.systemRedColor;_report=@"INCONCLUSIVE: camera permission denied. Enable camera access in Settings.";}
+- (void)begin {
+    [_events removeAllObjects];[_results removeAllObjects];[_formats removeAllObjects];_report=nil;
+    _wideFormat=nil;_ultraFormat=nil;_baselinePass=_dualPass=_recoveryPass=_nativePass=_dualEvaluated=_nativeEvaluated=_aborted=NO;
+    _arInterrupted=_auxInterrupted=_auxFailed=NO;_arInterruptions=_auxInterruptions=0;
+    if(!ARWorldTrackingConfiguration.isSupported){_stage.text=@"AR WORLD TRACKING UNSUPPORTED";_stage.textColor=UIColor.systemRedColor;_report=@"FAIL: ARWorldTrackingConfiguration not supported.";return;}
+    for(ARVideoFormat *f in ARWorldTrackingConfiguration.supportedVideoFormats){
+        NSString *type=f.captureDeviceType?:@"unknown";
+        [_formats addObject:[NSString stringWithFormat:@"%@ %.0fx%.0f @ %ld fps",type,f.imageResolution.width,f.imageResolution.height,(long)f.framesPerSecond]];
+        if([type isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera]&&!_wideFormat)_wideFormat=f;
+        if([type isEqualToString:AVCaptureDeviceTypeBuiltInUltraWideCamera]&&!_ultraFormat)_ultraFormat=f;
+    }
+    _running=YES;[_start setTitle:@"STOP" forState:UIControlStateNormal];_summary.text=@"Testing actual frame flow and ARKit state…";_summary.textColor=UIColor.whiteColor;
+    [self enter:Baseline];[self startAR:_wideFormat reset:YES];
 }
-- (void)startCamera {
-    dispatch_async(_queue,^{
-        self->_session=[AVCaptureSession new];[self->_session beginConfiguration];
-        if([self->_session canSetSessionPreset:AVCaptureSessionPreset1280x720])
-            self->_session.sessionPreset=AVCaptureSessionPreset1280x720;
-        self->_device=[AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
-            mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionBack];
-        if(!self->_device){[self->_session commitConfiguration];[self failure:@"Rear camera unavailable"];return;}
-        NSError *error=nil;AVCaptureDeviceInput *input=[AVCaptureDeviceInput deviceInputWithDevice:self->_device error:&error];
-        if(!input || ![self->_session canAddInput:input]){
-            [self->_session commitConfiguration];[self failure:error.localizedDescription?:@"Camera input failed"];return;
-        }
-        [self->_session addInput:input];
-        self->_output=[AVCaptureVideoDataOutput new];
-        self->_output.alwaysDiscardsLateVideoFrames=YES;
-        self->_output.videoSettings=@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)};
-        [self->_output setSampleBufferDelegate:self queue:self->_queue];
-        if(![self->_session canAddOutput:self->_output]){
-            [self->_session commitConfiguration];[self failure:@"Camera output failed"];return;
-        }
-        [self->_session addOutput:self->_output];
-        AVCaptureConnection *connection=[self->_output connectionWithMediaType:AVMediaTypeVideo];
-        if(connection.isVideoOrientationSupported) connection.videoOrientation=AVCaptureVideoOrientationLandscapeRight;
-        if(connection.isCameraIntrinsicMatrixDeliverySupported) connection.cameraIntrinsicMatrixDeliveryEnabled=YES;
-        [self->_session commitConfiguration];
-        self->_rateStart=CACurrentMediaTime();
-        [self->_session startRunning];
-        dispatch_async(dispatch_get_main_queue(),^{
-            self->_cameraReady=self->_session.isRunning;
-            self->_lastShown=CACurrentMediaTime();
-            self->_status.text=self->_cameraReady?@"SEARCHING FOR ID 0":@"Camera failed to start";
-        });
+- (void)startAR:(ARVideoFormat *)format reset:(BOOL)reset {
+    ARWorldTrackingConfiguration *c=[ARWorldTrackingConfiguration new];
+    c.worldAlignment=ARWorldAlignmentGravity;
+    if(format)c.videoFormat=format;
+    [_ar runWithConfiguration:c options:reset?(ARSessionRunOptionResetTracking|ARSessionRunOptionRemoveExistingAnchors):0];
+    [self event:[NSString stringWithFormat:@"AR config %@ %ld fps",c.videoFormat.captureDeviceType,(long)c.videoFormat.framesPerSecond]];
+}
+- (void)enter:(LabPhase)p {
+    _phase=p;_phaseAt=Now();_sampleAt=_phaseAt;_samples=_good=_streak=_best=_arFrames=_auxFrames=0;_sampleSeconds=0;_minAR=_minAux=1e6;
+    _prevAR=_arCount;_prevAux=_auxCount;_hasPosition=NO;_movement=0;_arHz=_auxHz=0;
+    _stage.textColor=UIColor.systemOrangeColor;_stage.text=[self phaseName];
+    if(p==Concurrent){_auxFailed=_auxInterrupted=NO;_auxLast=0;_auxTimestamp=0;_auxImage.image=nil;[self startAux];}
+    if(p==Recovery){[self stopAuxThen:^{if(self->_running&&self->_phase==Recovery)[self startAR:self->_wideFormat reset:NO];}];}
+    if(p==NativeUltra){_arLast=0;_arTimestamp=0;_arImage.image=nil;[self startAR:_ultraFormat reset:YES];}
+}
+- (void)startAux {
+    NSUInteger gen=++_generation;_auxDescription=@"Starting ultrawide…";
+    dispatch_async(_cameraQueue,^{
+        AVCaptureDevice *device=[AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInUltraWideCamera mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionBack];
+        if(!device){dispatch_async(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_auxFailed=YES;self->_auxDescription=@"No rear ultrawide device";[self event:self->_auxDescription];}});return;}
+        AVCaptureSession *s=[AVCaptureSession new];[s beginConfiguration];
+        if([s canSetSessionPreset:AVCaptureSessionPreset640x480])s.sessionPreset=AVCaptureSessionPreset640x480;
+        NSError *error=nil;AVCaptureDeviceInput *in=[AVCaptureDeviceInput deviceInputWithDevice:device error:&error];
+        AVCaptureVideoDataOutput *out=[AVCaptureVideoDataOutput new];out.alwaysDiscardsLateVideoFrames=YES;
+        out.videoSettings=@{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)};
+        if(!in||![s canAddInput:in]){[s commitConfiguration];NSString *why=error.localizedDescription?:@"Cannot add ultrawide input";dispatch_async(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_auxFailed=YES;self->_auxDescription=why;[self event:why];}});return;}
+        [s addInput:in];
+        if(![s canAddOutput:out]){[s commitConfiguration];dispatch_async(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_auxFailed=YES;self->_auxDescription=@"Cannot add video output";[self event:self->_auxDescription];}});return;}
+        [s addOutput:out];[out setSampleBufferDelegate:self queue:self->_cameraQueue];
+        AVCaptureConnection *connection=[out connectionWithMediaType:AVMediaTypeVideo];
+        if(connection.isVideoOrientationSupported)connection.videoOrientation=AVCaptureVideoOrientationLandscapeRight;
+        [s commitConfiguration];
+        dispatch_sync(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_aux=s;self->_auxOutput=out;}});
+        [s startRunning];
+        BOOL ok=s.isRunning;float fov=device.activeFormat.videoFieldOfView;NSString *name=device.localizedName;
+        dispatch_async(dispatch_get_main_queue(),^{if(gen==self->_generation){self->_auxFailed=!ok;self->_auxFov=fov;self->_auxDescription=[NSString stringWithFormat:@"%@ • %@",name,ok?@"running":@"failed to start"];[self event:self->_auxDescription];}});
     });
 }
-- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample
-       fromConnection:(AVCaptureConnection *)connection {
-    @autoreleasepool {
-        NSTimeInterval now=CACurrentMediaTime();
-        if(now-_lastScan<.05 || dispatch_semaphore_wait(_uiSlot,DISPATCH_TIME_NOW)!=0)return;
-        _lastScan=now;
-        CVPixelBufferRef pixel=CMSampleBufferGetImageBuffer(sample);
-        if(!pixel || CVPixelBufferGetPlaneCount(pixel)<1 ||
-           CVPixelBufferLockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly)!=kCVReturnSuccess){
-            dispatch_semaphore_signal(_uiSlot);return;
-        }
-        size_t sw=CVPixelBufferGetWidthOfPlane(pixel,0),sh=CVPixelBufferGetHeightOfPlane(pixel,0);
-        size_t stride=CVPixelBufferGetBytesPerRowOfPlane(pixel,0);
-        const uint8_t *src=CVPixelBufferGetBaseAddressOfPlane(pixel,0);
-        if(!src || sw<16 || sh<16){
-            CVPixelBufferUnlockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly);
-            dispatch_semaphore_signal(_uiSlot);return;
-        }
-        int w=(int)MIN(sw,960),h=(int)lround(sh*(double)w/sw);
-        NSMutableData *data=[NSMutableData dataWithLength:(size_t)w*h];
-        uint8_t *gray=data.mutableBytes;
-        for(int y=0;y<h;y++)for(int x=0;x<w;x++)
-            gray[y*w+x]=src[(size_t)((y+.5)*sh/h)*stride+(size_t)((x+.5)*sw/w)];
-        CVPixelBufferUnlockBaseAddress(pixel,kCVPixelBufferLock_ReadOnly);
-        double sx=w/(double)sw,sy=h/(double)sh;
-        double fov=_device.activeFormat.videoFieldOfView;
-        if(fov<10 || fov>170)fov=60;
-        TagFrame *frame=[TagFrame new];
-        frame.width=w;frame.height=h;frame.captured=now;
-        frame.fx=frame.fy=w/(2*tan(fov*M_PI/360));
-        frame.cx=(w-1)*.5;frame.cy=(h-1)*.5;
-        CFTypeRef attachment=CMGetAttachment(sample,kCMSampleBufferAttachmentKey_CameraIntrinsicMatrix,NULL);
-        if(attachment && CFGetTypeID(attachment)==CFDataGetTypeID() &&
-           CFDataGetLength((CFDataRef)attachment)>=sizeof(matrix_float3x3)){
-            matrix_float3x3 K;memcpy(&K,CFDataGetBytePtr((CFDataRef)attachment),sizeof(K));
-            double fx=K.columns[0].x,fy=K.columns[1].y,cx=K.columns[2].x,cy=K.columns[2].y;
-            if(fx>0 && fy>0 && cx>=0 && cy>=0 && cx<sw && cy<sh){
-                frame.fx=fx*sx;frame.fy=fy*sy;frame.cx=(cx+.5)*sx-.5;frame.cy=(cy+.5)*sy-.5;
-                frame.calibrated=YES;
-            }
-        }
-        double pose[13]={0};
-        NSTimeInterval start=CACurrentMediaTime();
-        int result=sj_apriltag_detect(gray,w,h,frame.fx,frame.fy,frame.cx,frame.cy,TagSize,pose);
-        frame.computeMs=(CACurrentMediaTime()-start)*1000;
-        frame.valid=result>=0;frame.found=result==1;
-        if(frame.found){
-            frame.x=pose[0];frame.y=-pose[1];frame.z=pose[2];
-            frame.pitch=atan2(-pose[10],pose[11])*180/M_PI;
-            frame.yaw=asin(fmax(-1,fmin(1,-pose[9])))*180/M_PI;
-            frame.roll=atan2(-pose[6],pose[3])*180/M_PI;
-            frame.delta=_previous?sqrt(pow(frame.x-_px,2)+pow(frame.y-_py,2)+pow(frame.z-_pz,2))*1000:0;
-            _px=frame.x;_py=frame.y;_pz=frame.z;_previous=YES;
-            NSMutableArray *points=[NSMutableArray arrayWithCapacity:8];
-            for(int i=0;i<8;i++){
-                double x=(i&1)?TagSize/2:-TagSize/2,y=(i&2)?TagSize/2:-TagSize/2,z=(i&4)?-TagSize:0;
-                double X=pose[0]+pose[3]*x+pose[4]*y+pose[5]*z;
-                double Y=pose[1]+pose[6]*x+pose[7]*y+pose[8]*z;
-                double Z=pose[2]+pose[9]*x+pose[10]*y+pose[11]*z;
-                if(Z<=.01){[points removeAllObjects];break;}
-                [points addObject:[NSValue valueWithCGPoint:CGPointMake(frame.fx*X/Z+frame.cx,frame.fy*Y/Z+frame.cy)]];
-            }
-            frame.points=points;
-        }else _previous=NO;
-        CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        CGColorSpaceRef cs=CGColorSpaceCreateDeviceGray();
-        CGImageRef image=CGImageCreate(w,h,8,8,w,cs,kCGImageAlphaNone,provider,NULL,false,kCGRenderingIntentDefault);
-        if(image){frame.image=[UIImage imageWithCGImage:image];CGImageRelease(image);}
-        CGColorSpaceRelease(cs);CGDataProviderRelease(provider);
-        _scanCount++;if(frame.found)_hitCount++;
-        double elapsed=now-_rateStart;
-        if(elapsed>=1){_scanHz=_scanCount/elapsed;_hitHz=_hitCount/elapsed;_scanCount=_hitCount=0;_rateStart=now;}
-        double hz=_scanHz,hit=_hitHz;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self->_lastShown=CACurrentMediaTime();
-            self->_canvas.tagFrame=frame;[self->_canvas setNeedsDisplay];
-            self->_status.text=frame.found?@"LOCKED • ID 0":(frame.valid?@"SEARCHING FOR ID 0":@"DETECTOR ERROR");
-            self->_status.textColor=frame.found?UIColor.systemGreenColor:UIColor.systemOrangeColor;
-            NSString *poseText=frame.found?[NSString stringWithFormat:
-                @"X  %+7.1f mm\nY  %+7.1f mm\nZ  %+7.1f mm\n\nPitch %+6.1f°\nYaw   %+6.1f°\nRoll  %+6.1f°\n\nRange %.1f cm\nDelta %.1f mm",
-                frame.x*1000,frame.y*1000,frame.z*1000,frame.pitch,frame.yaw,frame.roll,
-                sqrt(frame.x*frame.x+frame.y*frame.y+frame.z*frame.z)*100,frame.delta]:@"Pose unavailable";
-            self->_readout.text=poseText;
-            self->_info.text=[NSString stringWithFormat:@"36h11 / ID 0 / 48 mm\n%@ intrinsics\nScan %.1f Hz | lock %.1f Hz\nDetector %.1f ms\nResult age %.0f ms",
-                frame.calibrated?@"Camera":@"Approximate",hz,hit,frame.computeMs,(CACurrentMediaTime()-frame.captured)*1000];
-            dispatch_semaphore_signal(self->_uiSlot);
-        });
+- (void)stopAuxThen:(void(^)(void))completion {
+    ++_generation;
+    dispatch_async(_cameraQueue,^{
+        __block AVCaptureSession *s;__block AVCaptureVideoDataOutput *out;
+        dispatch_sync(dispatch_get_main_queue(),^{s=self->_aux;out=self->_auxOutput;self->_aux=nil;self->_auxOutput=nil;});
+        [out setSampleBufferDelegate:nil queue:NULL];[s stopRunning];
+        dispatch_async(dispatch_get_main_queue(),^{self->_auxDescription=@"Stopped";self->_auxImage.image=nil;self->_auxLast=0;if(completion)completion();});
+    });
+}
+- (UIImage *)imageFrom:(CVPixelBufferRef)pixel {
+    if(!pixel)return nil;
+    CIImage *im=[CIImage imageWithCVPixelBuffer:pixel];
+    CGRect e=im.extent;if(e.size.width<=0||e.size.height<=0)return nil;
+    CGFloat scale=MIN(1,400/e.size.width);
+    im=[im imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
+    CGImageRef cg=[_ci createCGImage:im fromRect:im.extent];
+    if(!cg)return nil;UIImage *u=[UIImage imageWithCGImage:cg];CGImageRelease(cg);return u;
+}
+- (void)session:(ARSession *)session didUpdateFrame:(ARFrame *)frame {
+    if(!_running||frame.timestamp<=_arTimestamp)return;
+    double now=Now();_arTimestamp=frame.timestamp;_arLast=now;_arCount++;
+    _tracking=TrackingName(frame.camera);_arInterrupted=NO;
+    float fx=frame.camera.intrinsics.columns[0].x;_arFov=fx>0?2*atan(frame.camera.imageResolution.width/(2*fx))*180/M_PI:0;
+    simd_float3 p=frame.camera.transform.columns[3].xyz;
+    if(frame.camera.trackingState==ARTrackingStateNormal){if(!_hasPosition){_firstPosition=p;_hasPosition=YES;}_movement=fmaxf(_movement,simd_distance(_firstPosition,p));}
+    if(now-_arPreviewAt>.25){_arPreviewAt=now;_arImage.image=[self imageFrom:frame.capturedImage];}
+}
+- (void)captureOutput:(AVCaptureOutput *)output didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection {
+    double now=Now(),pts=CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample));
+    UIImage *image=nil;
+    if(now-_auxPreviewAt>.25){_auxPreviewAt=now;image=[self imageFrom:CMSampleBufferGetImageBuffer(sample)];}
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(!self->_running||self->_phase!=Concurrent||output!=self->_auxOutput||!isfinite(pts)||pts<=self->_auxTimestamp)return;
+        self->_auxTimestamp=pts;self->_auxLast=now;self->_auxCount++;if(image)self->_auxImage.image=image;
+    });
+}
+- (void)sessionWasInterrupted:(ARSession *)session {if(_running){_arInterrupted=YES;_arInterruptions++;[self event:@"ARKit interrupted"];}}
+- (void)sessionInterruptionEnded:(ARSession *)session {if(_running){_arInterrupted=NO;[self event:@"ARKit interruption ended"];}}
+- (void)session:(ARSession *)session didFailWithError:(NSError *)error {if(_running){_arInterrupted=YES;[self event:[@"ARKit error: " stringByAppendingString:error.localizedDescription]];}}
+- (void)auxEvent:(NSNotification *)n {
+    dispatch_async(dispatch_get_main_queue(),^{
+        if(!self->_running||n.object!=self->_aux)return;
+        if([n.name isEqualToString:AVCaptureSessionWasInterruptedNotification]){self->_auxInterrupted=YES;self->_auxInterruptions++;[self event:[NSString stringWithFormat:@"Aux interrupted: %@",n.userInfo[AVCaptureSessionInterruptionReasonKey]?:@"unknown"]];}
+        else if([n.name isEqualToString:AVCaptureSessionInterruptionEndedNotification]){self->_auxInterrupted=NO;[self event:@"Aux interruption ended"];}
+        else {self->_auxFailed=YES;[self event:[NSString stringWithFormat:@"Aux runtime error: %@",n.userInfo[AVCaptureSessionErrorKey]?:@"unknown"]];}
+    });
+}
+- (void)tick {
+    if(!_running)return;
+    double now=Now(),elapsed=now-_phaseAt,dt=now-_sampleAt;
+    NSUInteger da=_arCount-_prevAR,du=_auxCount-_prevAux;
+    _prevAR=_arCount;_prevAux=_auxCount;_sampleAt=now;
+    _arHz=dt>0?da/dt:0;_auxHz=dt>0?du/dt:0;
+    BOOL arFresh=_arLast>0&&now-_arLast<.30&&_arHz>=15&&!_arInterrupted&&[_tracking isEqualToString:@"NORMAL"];
+    BOOL auxFresh=_auxLast>0&&now-_auxLast<.30&&_auxHz>=10&&!_auxInterrupted&&!_auxFailed;
+    BOOL dual=_phase==Concurrent;
+    double grace=dual?5:3,duration=dual?20:12;
+    if(elapsed>=grace){
+        _samples++;_sampleSeconds+=dt;_arFrames+=da;_auxFrames+=du;_minAR=fmin(_minAR,_arHz);_minAux=fmin(_minAux,_auxHz);
+        if(arFresh&&(!dual||auxFresh)){_good++;_streak++;_best=MAX(_best,_streak);}else _streak=0;
     }
+    _stage.text=[NSString stringWithFormat:@"%@  •  %.0fs remaining",[self phaseName],fmax(0,duration-elapsed)];
+    _arInfo.text=[NSString stringWithFormat:@"ARKit  %.0f FPS  |  %.0f° est.\n%@  |  motion %.1f cm",_arHz,_arFov,_arLast>0&&now-_arLast<.30?_tracking:@"STALE / NO FRAME",_movement*100];
+    _arInfo.textColor=arFresh?UIColor.systemGreenColor:UIColor.systemOrangeColor;
+    _auxInfo.text=[NSString stringWithFormat:@"0.5x  %.0f FPS  |  %.0f° spec.\n%@",_auxHz,_auxFov,_auxDescription?:@""];
+    _auxInfo.textColor=auxFresh?UIColor.systemGreenColor:UIColor.systemOrangeColor;
+    _details.text=[NSString stringWithFormat:@"Normal live samples: %lu/%lu. Keep moving phone gently. Native ultrawide format: %@.",(unsigned long)_good,(unsigned long)_samples,_ultraFormat?@"YES":@"NO"];
+    if(elapsed<duration)return;
+    BOOL pass=_samples>=24&&_good>=(NSUInteger)ceil(_samples*.9)&&_best>=12;
+    NSString *line=[NSString stringWithFormat:@"%@: %@ | good %lu/%lu | avg AR %.1f fps | avg AUX %.1f fps | motion %.1f cm",[self phaseName],pass?@"PASS":@"FAIL",(unsigned long)_good,(unsigned long)_samples,_sampleSeconds>0?_arFrames/_sampleSeconds:0,_sampleSeconds>0?_auxFrames/_sampleSeconds:0,_movement*100];
+    [_results addObject:line];
+    if(_phase==Baseline){_baselinePass=pass;[self enter:Concurrent];}
+    else if(_phase==Concurrent){_dualEvaluated=YES;_dualPass=pass;[self enter:Recovery];}
+    else if(_phase==Recovery){_recoveryPass=pass;if(_ultraFormat)[self enter:NativeUltra];else [self finish];}
+    else if(_phase==NativeUltra){_nativeEvaluated=YES;_nativePass=pass;[self finish];}
+}
+- (void)finish {
+    _running=NO;[_ar pause];[self stopAuxThen:nil];_phase=Finished;
+    BOOL concurrentOK=_baselinePass&&_dualEvaluated&&_dualPass&&_recoveryPass;
+    BOOL nativeOK=_nativeEvaluated&&_nativePass;
+    NSString *verdict=_aborted?@"INCONCLUSIVE — test stopped":concurrentOK?@"PASS — concurrent cameras":nativeOK?@"PASS — native ultrawide ARKit":!_baselinePass?@"INCONCLUSIVE — baseline failed":@"FAIL — concurrent capture";
+    _stage.text=verdict;_stage.textColor=_aborted?UIColor.systemOrangeColor:(concurrentOK||nativeOK)?UIColor.systemGreenColor:!_baselinePass?UIColor.systemOrangeColor:UIColor.systemRedColor;
+    NSString *native=_ultraFormat?(_nativeEvaluated?(_nativePass?@"PASS":@"FAIL"):@"NOT TESTED"):@"NOT EXPOSED";
+    NSString *dual=!_dualEvaluated?@"NOT TESTED":!_baselinePass?@"INCONCLUSIVE":concurrentOK?@"PASS":@"FAIL";
+    _summary.text=[NSString stringWithFormat:@"Simultaneous 1x + 0.5x: %@\nNative 0.5x ARKit: %@\nARKit recovery: %@",dual,native,_recoveryPass?@"PASS":@"NOT VERIFIED"];
+    _summary.textColor=_stage.textColor;
+    _details.text=@"Tap COPY REPORT and paste the text into chat. No video or diagnostic data is transmitted.";
+    [_start setTitle:@"RUN AGAIN" forState:UIControlStateNormal];
+    _report=[NSString stringWithFormat:@"SkunkJam Camera Lab 2.0\n%@\nDevice: %@ | iOS %@\nMultiCam capability: %@\nConcurrent: %@ | Native: %@\nAR interruptions: %lu | Aux interruptions: %lu\nThermal state: %ld\nCriteria: fresh AR >=15 fps, NORMAL; aux >=10 fps; >=90%% good quarter-second samples, >=12 consecutive; baseline and recovery required for concurrent pass.\n\nSTAGES\n%@\n\nWORLD TRACKING FORMATS\n%@\n\nEVENTS\n%@\n\nShort camera feasibility test only; does not validate tracking accuracy or game integration.",verdict,UIDevice.currentDevice.model,UIDevice.currentDevice.systemVersion,AVCaptureMultiCamSession.isMultiCamSupported?@"YES":@"NO",dual,native,(unsigned long)_arInterruptions,(unsigned long)_auxInterruptions,(long)NSProcessInfo.processInfo.thermalState,[_results componentsJoinedByString:@"\n"],[_formats componentsJoinedByString:@"\n"],[_events componentsJoinedByString:@"\n"]];
+}
+- (void)abortTest:(NSString *)reason {if(!_running)return;_aborted=YES;[self event:reason];[self finish];}
+- (void)willResign:(NSNotification *)n {if(_running)[self abortTest:@"App left foreground"];}
+- (void)copyPressed {
+    if(!_report){_details.text=@"Finish the test first to generate a report.";return;}
+    UIPasteboard.generalPasteboard.string=_report;_details.text=@"Report copied. Paste into ChatGPT.";
 }
 - (BOOL)prefersStatusBarHidden{return YES;}
 @end
 
-@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@interface AppDelegate:UIResponder<UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @end
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    self.window.rootViewController=[TagController new];
-    [self.window makeKeyAndVisible];
-    return YES;
+    self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];self.window.rootViewController=[CameraLab new];[self.window makeKeyAndVisible];return YES;
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class));}}
