@@ -17,7 +17,7 @@ namespace CardboardXR.Demos {
         RectTransform hud,menu,quick; TMP_Text readout,selection; Action exitArena,apps; readonly SJControllerFusion tracking=new(); SJStickCalibration stickCal; readonly RaycastHit[] castHits=new RaycastHit[48]; readonly Collider[] overlapHits=new Collider[48]; bool quickOpen,stickLatched,clickHeld,clickLong,requestPulse,spawnReady; ScreenFade wallFade; M3Button[] menuButtons; float clickStart; int selected; string calMessage=""; float messageUntil; float heightOffset,reachOffset; Action[] actions; string[] labels; readonly int[] packet=new int[13]; int lastEpoch;
         readonly List<Material> materials=new(); readonly List<Mesh> meshes=new(); readonly List<Transform> targets=new();
         Avatar avatar; AudioSource audioSource; AudioClip click; Material sharedTint,mapPaint; SJGameShots shots; readonly List<Transform> originalScenery=new(); readonly List<Mesh> mapMeshes=new(); readonly List<Mesh> modelMeshes=new(); readonly List<(Transform target,float due)> respawns=new(); Transform mapGroup; int mapIndex,menuPage; bool sandbox,auto,triggerArmed; int hopSetting=2;
-        Vector3 baseFeet,initialHead; Transform opticalMarker; bool markerMode=false,trackedMode=false,aligning=false,alignmentPriorPassthrough=false; bool trackedReady; Pose displayedPose; bool displayReady; bool inputFresh,requireNeutral=true,markerHeld; Renderer markerRenderer; Pose lastMarker; int linkState; float visualBodyY; bool visualBodyReady; Quaternion bodyYaw=Quaternion.identity;
+        Vector3 baseFeet,initialHead; Transform opticalMarker; bool markerMode=false,trackedMode=false,aligning=false,alignmentPriorPassthrough=false; bool trackedReady; Vector3 savedArenaOffset; bool priorTrackedMode; Pose displayedPose; bool displayReady; bool inputFresh,requireNeutral=true,markerHeld; Renderer markerRenderer; Pose lastMarker; int linkState; float visualBodyY; bool visualBodyReady; Quaternion bodyYaw=Quaternion.identity;
         bool running,primed,flip,compact=true; int presses,clicks,lastSeq,ammo=24,score;
         float nextPulse,reloadUntil,shotTime,walkPhase,walkBlend;  Vector3 magHome,slideHome; float nextHud;
         public bool Paused {get;set;}
@@ -121,10 +121,10 @@ namespace CardboardXR.Demos {
         public void FlipY(){flip=!flip;}
         public void ResetGrip(){if(trackedMode)BeginAlignment();else {tracking.Reset();ShowMessage("Fixed view unchanged");}}
         public string ToggleIMU(){SetTrackedMode(!trackedMode);return trackedMode?"Tracked game view":"Fixed game view";}
-        void SetTrackedMode(bool value){if(aligning)EndAlignment();trackedMode=value;tracking.SetDiagnostic(trackedMode||markerMode);triggerArmed=false;requestPulse=false;requireNeutral=true;ShowMessage(value?"Tracked view • align in Calibration if needed":"Fixed game view");}
+        void SetTrackedMode(bool value){if(aligning)EndAlignment();if(value&&!tracking.Calibrated){BeginAlignment();return;}trackedMode=value;tracking.SetDiagnostic(trackedMode||markerMode);triggerArmed=false;requestPulse=false;requireNeutral=true;ShowMessage(value?"Tracked view • waiting for optical pose":"Fixed game view");}
         void SetMarkerMode(bool marker){markerMode=marker;markerHeld=false;tracking.SetDiagnostic(trackedMode||markerMode);ShowMessage(marker?"Optical reference overlay ON":"Optical reference overlay OFF");}
-        void BeginAlignment(){if(aligning)return;trackedMode=true;tracking.SetDiagnostic(true);aligning=true;alignmentPriorPassthrough=core.Passthrough.IsOn;core.Passthrough.Choose(true);triggerArmed=false;requestPulse=false;CloseMenu();ShowMessage("Align inert VR controller with virtual preview; hold still, press button");}
-        void EndAlignment(){if(!aligning)return;aligning=false;core.Passthrough.Choose(alignmentPriorPassthrough);requireNeutral=true;triggerArmed=false;requestPulse=false;}
+        void BeginAlignment(){if(aligning)return;priorTrackedMode=trackedMode;trackedMode=true;tracking.SetDiagnostic(true);tracking.Reset();aligning=true;savedArenaOffset=core.Fusion.ArenaOffset;core.Fusion.ArenaOffset=Vector3.zero;alignmentPriorPassthrough=core.Passthrough.IsOn;core.Passthrough.Choose(true);triggerArmed=false;requestPulse=false;requireNeutral=true;CloseMenu();ShowMessage("Match VR controller to preview • hold still • confirm");}
+        void EndAlignment(){if(!aligning)return;aligning=false;core.Passthrough.Choose(alignmentPriorPassthrough);core.Fusion.ArenaOffset=savedArenaOffset;requireNeutral=true;triggerArmed=false;requestPulse=false;}
         void ConfirmAlignment(){if(tracking.RegisterVirtualPose(core.Fusion,Neutral())){EndAlignment();ShowMessage("Virtual controller alignment saved");}else ShowMessage("Wait for a stable visible marker, then confirm");}
         public void ResetScore(){score=0;ammo=24;reloadUntil=0;respawns.Clear();if(shots!=null)shots.Clear();foreach(var t in targets)if(t)t.gameObject.SetActive(true);}
         bool EnvCollider(Collider c)=>c!=null&&environment!=null&&c.transform.IsChildOf(environment);
@@ -154,7 +154,7 @@ namespace CardboardXR.Demos {
         void Update(){
             if(!running||core==null)return;
             if(!spawnReady&&core.Fusion.IsArTracking){initialHead=core.Head.position;environment.position=initialHead+new Vector3(0,-1.35f,1.5f);baseFeet=new Vector3(initialHead.x,environment.position.y,initialHead.z);Physics.SyncTransforms();spawnReady=true;}
-            bool live=false;float walked=FollowPhysicalBody();
+            bool live=false;float walked=aligning?0:FollowPhysicalBody();
 #if UNITY_IOS && !UNITY_EDITOR
             live=SJGameRead(packet)==1;linkState=SJGameStatus();
 #endif
@@ -168,12 +168,12 @@ namespace CardboardXR.Demos {
                 if(!trigger&&!held&&stickCal.Value(flip).magnitude<.18f){requireNeutral=false;triggerArmed=true;}
                 if(!primed){presses=packet[10];clicks=packet[11];primed=true;clickHeld=held;clickLong=held;clickStart=Time.unscaledTime;stickLatched=true;}
                 if(held&&!clickHeld){clickStart=Time.unscaledTime;clickLong=false;}
-                if((aligning||!requireNeutral)&&held&&!clickLong&&Time.unscaledTime-clickStart>=.45f){clickLong=true;if(aligning){EndAlignment();ShowMessage("Alignment cancelled");}else if(stickCal.Active||tracking.Guiding){stickCal.Cancel();tracking.CancelGuide();ShowMessage("Calibration cancelled");}else if(quickOpen)CloseMenu();else OpenMenu();}
+                if((aligning||!requireNeutral)&&held&&!clickLong&&Time.unscaledTime-clickStart>=.45f){clickLong=true;if(aligning){EndAlignment();trackedMode=priorTrackedMode;tracking.SetDiagnostic(trackedMode||markerMode);ShowMessage("Alignment cancelled");}else if(stickCal.Active||tracking.Guiding){stickCal.Cancel();tracking.CancelGuide();ShowMessage("Calibration cancelled");}else if(quickOpen)CloseMenu();else OpenMenu();}
                 if(!aligning&&!requireNeutral&&!held&&clickHeld&&!clickLong&&!stickCal.Active&&!tracking.Guiding){if(quickOpen)CloseMenu();else if(!Paused)Reload();}
                 clickHeld=held;
                 Vector2 stick=stickCal.Value(flip);
                 float length=stick.magnitude;
-                if(aligning){if(aEdge)ConfirmAlignment();}
+                if(aligning){if(aEdge&&!requireNeutral)ConfirmAlignment();}
                 else if(requireNeutral&&!stickCal.Active&&!tracking.Guiding){presses=packet[10];clicks=packet[11];requestPulse=false;}
                 else if(stickCal.Active||tracking.Guiding){if(aEdge){ShowMessage(stickCal.Active?stickCal.Capture():tracking.ConfirmGuide());messageUntil=Time.unscaledTime+1.5f;}}
                 else if(quickOpen){
@@ -193,12 +193,12 @@ namespace CardboardXR.Demos {
             if(mag!=null)mag.localPosition=magHome+Vector3.down*(reloadUntil>0?.16f*Mathf.Sin(Mathf.Clamp01((reloadUntil-t)/.6f)*Mathf.PI):0);
             if(slide!=null){float phase=Mathf.Clamp01((t-shotTime)/.095f);slide.localPosition=slideHome+Vector3.back*(.035f*Mathf.Sin(phase*Mathf.PI));}
 
-            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?(requireNeutral?"RELEASE CONTROLS":"● CONNECTED"):linkState==3?"INPUT PAUSED":linkState==4?"RECONNECTING":linkState==1?"CONNECTING":"BLUETOOTH WAIT")+"  /  "+(compact?"ARP":"AR")+"\n"+(sandbox?"∞ AMMO":reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000")+"\n"+SJGameMaps.Names[mapIndex]+"  /  "+(auto?"AUTO":"SEMI")+"  /  HOP "+hopSetting+"\n"+(Time.unscaledTime<messageUntil?calMessage:stickCal.Active?stickCal.Prompt:tracking.Guiding?tracking.GuidePrompt:aligning?(tracking.CanRegister?"ALIGN • BUTTON CONFIRM":"SHOW TAG • HOLD STILL"):trackedMode?tracking.State:"FIXED GAME VIEW");}
+            if(readout!=null&&t>=nextHud){nextHud=t+.15f;readout.text=(live?(requireNeutral?"RELEASE CONTROLS":"● CONNECTED"):linkState==3?"INPUT PAUSED":linkState==4?"RECONNECTING":linkState==1?"CONNECTING":"BLUETOOTH WAIT")+"  /  "+(compact?"ARP":"AR")+"\n"+(sandbox?"∞ AMMO":reloadUntil>0?"RELOADING":ammo.ToString("00")+" / 24")+"   SCORE "+score.ToString("000")+"\n"+SJGameMaps.Names[mapIndex]+"  /  "+(auto?"AUTO":"SEMI")+"  /  HOP "+hopSetting+"\n"+(Time.unscaledTime<messageUntil?calMessage:stickCal.Active?stickCal.Prompt:tracking.Guiding?tracking.GuidePrompt:aligning?(tracking.CanRegister?"ALIGN • BUTTON CONFIRM":"SHOW TAG • HOLD STILL"):trackedMode?(tracking.Calibrated?tracking.State:"ALIGN CONTROLLER IN CALIBRATION"):"FIXED GAME VIEW");}
         }
         void Reload(){if(!sandbox&&reloadUntil<=0)reloadUntil=Time.unscaledTime+.6f;}
         void Pulse(){
             float now=Time.unscaledTime;
-            if(!inputFresh||requireNeutral||aligning||(trackedMode&&!trackedReady)||Paused||quickOpen||viewItem==null||!viewItem.gameObject.activeSelf||effect==null||shots==null||now<nextPulse||reloadUntil>0||(!sandbox&&ammo<=0))return;
+            if(!inputFresh||requireNeutral||aligning||(trackedMode&&(!trackedReady||!tracking.Fresh||!core.Fusion.IsArTracking))||Paused||quickOpen||viewItem==null||!viewItem.gameObject.activeSelf||effect==null||shots==null||now<nextPulse||reloadUntil>0||(!sandbox&&ammo<=0))return;
             nextPulse=now+(auto?.115f:.15f);shotTime=now;if(!sandbox)ammo--;audioSource.PlayOneShot(click);
             // Purely cosmetic game animation and finite-time virtual particles; no hardware output.
             shots.Emit(effect.position,viewItem.forward);
@@ -225,7 +225,7 @@ namespace CardboardXR.Demos {
             if(!viewItem.gameObject.activeSelf)viewItem.gameObject.SetActive(true);
             viewItem.SetPositionAndRotation(displayedPose.position,displayedPose.rotation);
             if(avatar!=null){
-                bool limbsVisible=!aligning&&grip!=null&&support!=null&&avatar.CanReach(grip.position,support.position);
+                bool limbsVisible=!aligning&&grip!=null&&support!=null&&(!trackedMode||avatar.CanReach(grip.position,support.position));
                 avatar.SetView(core.Head.position,limbsVisible);
                 if(limbsVisible)avatar.Pose(grip.position,support.position,bodyYaw,Mathf.Sin(walkPhase)*walkBlend*16f);
             }

@@ -65,7 +65,7 @@ namespace CardboardXR.Demos {
     Vector3 p=new Vector3(sample[0],sample[1],sample[2]);Quaternion q=Unit(new Quaternion(sample[3],sample[4],sample[5],sample[6]));
     if(age>=0&&age<.22f&&!float.IsNaN(p.sqrMagnitude)&&!float.IsInfinity(p.sqrMagnitude)){
      if(imu&&mountingReady&&calibrated&&!Guiding&&now-lastPacket<.12f)q=Unit(q*Delta(modelFromTag*lastGyro,Mathf.Min(age,.10f)));
-     float elapsed=Mathf.Clamp(now-lastFix,.02f,.15f);
+     float elapsed=Mathf.Clamp(now-age-lastFix,.02f,.15f);
      bool reacquire=!initialized||now-lastFix>.35f;
      if(reacquire){position=p;rotation=q;velocity=Vector3.zero;initialized=true;stableFixes=1;}
      else if(Vector3.Distance(position,p)<.35f&&Quaternion.Angle(rotation,q)<75){
@@ -74,7 +74,7 @@ namespace CardboardXR.Demos {
       position=Vector3.Lerp(position,p,gain);velocity=Vector3.ClampMagnitude(Vector3.Lerp(velocity,(position-prev)/elapsed,.35f),2);
       rotation=Unit(Quaternion.Slerp(rotation,q,1-Mathf.Exp(-elapsed*(imu&&mountingReady?8:18))));
      }else{stableFixes=0;State="REJECTED TAG";return;}
-     lastFix=now;
+     lastFix=now-age;
 
     }
    }
@@ -110,7 +110,7 @@ namespace CardboardXR.Demos {
    if(Mathf.Abs(Vector3.Dot(pitch,yawRaw))>.45f){guide=1;guideSum=Vector3.zero;GuidePrompt="Axes too similar • turn RIGHT again";return GuidePrompt;}
    sensorY=yawRaw;sensorX=-Vector3.ProjectOnPlane(pitch,sensorY).normalized;sensorZ=Vector3.Cross(sensorX,sensorY).normalized;
    mountingReady=true;guide=-1;
-   PlayerPrefs.SetString("SJ.Mount.V013",JsonUtility.ToJson(new Mount{x=sensorX,y=sensorY,z=sensorZ}));PlayerPrefs.Save();Reset();GuidePrompt="IMU saved • return controller to neutral, use Grip zero";return GuidePrompt;
+   PlayerPrefs.SetString("SJ.Mount.V013",JsonUtility.ToJson(new Mount{x=sensorX,y=sensorY,z=sensorZ}));PlayerPrefs.Save();Reset();GuidePrompt="IMU saved • use Align controller in HUD if needed";return GuidePrompt;
   }
   public bool TryRotationPreview(HeadPoseFusion head,out Quaternion q){q=head.SessionToWorld.rotation*imuPreview;return enabled&&mountingReady&&imuPreviewReady&&!Guiding&&Time.unscaledTime-lastPacket<.35f;}
   public bool Calibrated=>calibrated;
