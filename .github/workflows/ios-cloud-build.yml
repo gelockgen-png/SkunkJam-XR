@@ -3,6 +3,13 @@ name: CardboardXR iOS cloud build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [skunkjam-v018-rooftop]
+    paths:
+      - 'Assets/**'
+      - 'Tools/**'
+      - 'BuildSupport/**'
+      - '.github/workflows/ios-cloud-build.yml'
 
 permissions:
   contents: read
@@ -16,12 +23,25 @@ jobs:
       - name: Check out project
         uses: actions/checkout@v4
 
+      - name: Restore byte-verified original V017 source assets
+        run: python3 Tools/restore_v018_assets.py
+
+      - name: Verify original gameplay source assets are present
+        run: |
+          for path in Assets/Resources/SJGame/RookSkin.bytes Assets/Resources/SJGame/AR_Compact.json Assets/Resources/SJGame/AR_Standard.json; do
+            test -s "$path" || { echo "::error file=$path::Missing original locally exported gameplay asset. Restore V017 Unity source assets before building."; exit 1; }
+          done
+          test -d Assets/SkunkJamXRKit || { echo '::error::Missing original Arena Kit source'; exit 1; }
+      - name: Build native AprilTag library
+        run: bash Tools/build_apriltag_ios.sh
+
       - name: Build Unity iOS Xcode project
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          CARDBOARDXR_VERSION: 0.1.8
         with:
           projectPath: .
           unityVersion: 6000.6.0f1
@@ -57,6 +77,8 @@ jobs:
 
           test -n "$APP"
 
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 0.1.8" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 18" "$APP/Info.plist"
           echo "Removing existing code signatures..."
 
           codesign --remove-signature "$APP" 2>/dev/null || true

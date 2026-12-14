@@ -15,7 +15,7 @@ namespace CardboardXR.Demos {
   public bool CanRegister=>Fresh&&stableFixes>=4&&!Guiding;
   int stableFixes;
   [Serializable] class Registration {public Vector3 offset;public Quaternion rotation;}
-  const string RegistrationKey="SJ.VirtualRegistration.V017";
+  const string RegistrationKey="SJ.VirtualRegistration.V018.Cube";
   void LoadRegistration(){if(!PlayerPrefs.HasKey(RegistrationKey))return;try{var m=JsonUtility.FromJson<Registration>(PlayerPrefs.GetString(RegistrationKey));if(m!=null&&m.offset.sqrMagnitude<.36f&&m.rotation.x*m.rotation.x+m.rotation.y*m.rotation.y+m.rotation.z*m.rotation.z+m.rotation.w*m.rotation.w>.9f){modelOffset=m.offset;modelFromTag=Unit(m.rotation);calibrated=true;}}catch(ArgumentException){calibrated=false;}}
   public bool RegisterVirtualPose(HeadPoseFusion head,Pose desired){if(!CanRegister||!head.IsArTracking)return false;Pose w=head.SessionToWorld;Quaternion inv=Quaternion.Inverse(w.rotation);Vector3 local=inv*(desired.position-w.position);Vector3 offset=Quaternion.Inverse(rotation)*(local-position);if(offset.sqrMagnitude>.36f)return false;modelOffset=offset;modelFromTag=Unit(Quaternion.Inverse(rotation)*inv*desired.rotation);calibrated=true;requested=false;renderReady=false;PlayerPrefs.SetString(RegistrationKey,JsonUtility.ToJson(new Registration{offset=modelOffset,rotation=modelFromTag}));PlayerPrefs.Save();return true;}
 #if UNITY_IOS && !UNITY_EDITOR
@@ -45,7 +45,7 @@ namespace CardboardXR.Demos {
   public void Tick(HeadPoseFusion head,int[] packet,bool live,Pose neutral){
    float now=Time.unscaledTime,dt=Mathf.Clamp(now-lastFrame,0,.05f);lastFrame=now;
    if(!enabled){State="PREVIEW";return;}
-   bool imu=live&&(packet[3]&4)!=0;
+   bool imu=false; // V018 optical-only pose; BLE buttons remain active.
    if(imu&&packet[0]!=lastSeq){
     int gap=lastSeq<0?0:(packet[0]-lastSeq)&65535;lastSeq=packet[0];
     Vector3 raw=new Vector3(packet[4],packet[5],packet[6])/131f;GuideSample(raw,gap);
@@ -79,7 +79,7 @@ namespace CardboardXR.Demos {
     }
    }
    float stale=now-lastFix;
-   State=Guiding?GuidePrompt:!initialized?"FIND TAG":!calibrated?(CanRegister?"READY TO ALIGN":"HOLD CONTROLLER STILL"):stale<.22f?"TRACKED":stale<.35f&&mountingReady?"IMU COAST":"TRACKING HELD";
+   State=Guiding?GuidePrompt:!initialized?"FIND TAG":!calibrated?(CanRegister?"READY TO ALIGN":"HOLD CONTROLLER STILL"):stale<.22f?"TRACKED":"TRACKING HELD";
   }
   public bool TryMarkerPose(HeadPoseFusion head,out Pose pose){pose=default;if(!enabled||!initialized||!head.IsArTracking||Time.unscaledTime-lastFix>.18f)return false;Pose w=head.SessionToWorld;pose=new Pose(w.position+w.rotation*position,w.rotation*rotation);return true;}
   public bool TryPose(HeadPoseFusion head,out Pose pose){
